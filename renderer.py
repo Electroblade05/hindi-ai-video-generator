@@ -36,13 +36,15 @@ def prepare_output(output_path):
 
     os.makedirs(
         os.path.dirname(os.path.abspath(output_path)),
-        exist_ok=True,
+        exist_ok=True
     )
 
 
 def validate_files(paths, description):
     if not paths:
-        raise ValueError(f"No {description} files provided.")
+        raise ValueError(
+            f"No {description} files provided."
+        )
 
     valid = [
         os.fspath(path)
@@ -68,7 +70,10 @@ def create_concat_list(paths, output_path, name):
         f"{name}_concat_list.txt"
     )
 
-    with open(list_path, "w", encoding="utf-8") as file:
+    with open(
+        list_path, "w", encoding="utf-8"
+    ) as file:
+
         for path in paths:
             path = os.path.abspath(path).replace("\\", "/")
             path = path.replace("'", "'\\''")
@@ -82,7 +87,6 @@ def concatenate_videos(
     output_path=None,
     video_files=None
 ):
-    # Support old and new app.py argument names.
     if video_paths is None:
         video_paths = video_files
 
@@ -115,7 +119,6 @@ def concatenate_audio(
     output_path=None,
     audio_files=None
 ):
-    # Support old and new app.py argument names.
     if audio_paths is None:
         audio_paths = audio_files
 
@@ -175,7 +178,7 @@ def burn_captions(
     subtitle_path,
     output_path
 ):
-    """Burn Hindi/English SRT subtitles into the video."""
+    """Burn compact Hindi/English subtitles into video."""
 
     if not os.path.isfile(video_path):
         raise FileNotFoundError(video_path)
@@ -187,23 +190,32 @@ def burn_captions(
 
     def escape_path(path):
         path = os.path.abspath(path).replace("\\", "/")
+
         for char in ("\\", ":", "'", ",", "[", "]"):
-            path = path.replace(char, "\\" + char)
+            path = path.replace(
+                char, "\\" + char
+            )
+
         return path
 
     subtitle = escape_path(subtitle_path)
     fonts = escape_path(FONT_DIR)
 
+    # Compact subtitle styling for vertical videos.
     style = (
         "FontName=Noto Sans Devanagari,"
-        "FontSize=24,"
+        "FontSize=15,"
+        "Bold=1,"
         "PrimaryColour=&H00FFFFFF,"
         "OutlineColour=&H00000000,"
         "BorderStyle=1,"
         "Outline=2,"
-        "Shadow=1,"
+        "Shadow=0.5,"
         "Alignment=2,"
-        "MarginV=70"
+        "MarginL=55,"
+        "MarginR=55,"
+        "MarginV=95,"
+        "WrapStyle=2"
     )
 
     subtitle_filter = (
@@ -268,4 +280,3 @@ def normalize_video(
     ])
 
     return output_path
-            
