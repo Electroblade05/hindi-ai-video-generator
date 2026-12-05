@@ -1,129 +1,209 @@
+
 import os
 import base64
+import random
 import time
-import urllib.parse
 from io import BytesIO
+from pathlib import Path
 
 import requests
 from PIL import Image, UnidentifiedImageError
 
 
 # ============================================================
-# CLOUD IMAGE GENERATION
+# CLOUDFLARE WORKERS AI
 # ============================================================
 
-POLLINATIONS_IMAGE_URL = "https://gen.pollinations.ai/image/"
+CLOUDFLARE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+
+CLOUDFLARE_API_URL = (
+    "https://api.cloudflare.com/client/v4/accounts/"
+)
 
 
-def generate_cloud_image(
+def get_secret(name):
+    """Read a secret from environment variables or Streamlit."""
+
+    value = os.getenv(name, "").strip()
+
+    if value:
+        return value
+
+    try:
+        import streamlit as st
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return ""
+
+
+def generate_cloudflare_image(
     prompt,
     output_path,
     width,
     height,
-    api_key=None,
+    account_id=None,
+    api_token=None,
     model=None,
+    steps=4,
 ):
     if not prompt or not prompt.strip():
         raise ValueError("Visual prompt is empty.")
 
-    directory = os.path.dirname(output_path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
+    account_id = (
+        account_id or get_secret("CLOUDFLARE_ACCOUNT_ID")
+    ).strip()
 
+    api_token = (
+        api_token or get_secret("CLOUDFLARE_API_TOKEN")
+    ).strip()
+
+    if not account_id:
+        raise RuntimeError(
+            "Missing CLOUDFLARE_ACCOUNT_ID. "
+            "Add it to Streamlit Secrets."
+        )
+
+    if not api_token:
+        raise RuntimeError(
+            "Missing CLOUDFLARE_API_TOKEN. "
+            "Add it to Streamlit Secrets."
+        )
+
+    selected_model = model or CLOUDFLARE_MODEL
+
+    # FLUX.1 Schnell currently uses its default square output.
+    # The video renderer crops this image to the requested ratio.
     enhanced_prompt = (
         prompt.strip()
-        + ", cinematic composition, high detail, realistic lighting, "
-        "professional film frame, sharp details, no text, no watermark"
+        + ", cinematic composition, highly detailed, "
+        "professional film still, realistic lighting, "
+        "sharp focus, no text, no watermark, "
+        "main subject centered with important details "
+        "near the center of the frame"
     )
 
-    encoded_prompt = urllib.parse.quote(enhanced_prompt, safe="")
-    url = POLLINATIONS_IMAGE_URL + encoded_prompt
+    url = (
+        CLOUDFLARE_API_URL
+        + account_id
+        + "/ai/run/"
+        + selected_model
+    )
 
-    secret = (
-        api_key or os.getenv("POLLINATIONS_API_KEY", "")
-    ).strip()
-
-    params = {
-        "width": int(width),
-        "height": int(height),
-        "nologo": "true",
+    payload = {
+        "prompt": enhanced_prompt[:2048],
+        "steps": max(1, min(int(steps), 8)),
+        "seed": random.randint(1, 2_000_000_000),
     }
 
-    selected_model = (
-        model or os.getenv("POLLINATIONS_IMAGE_MODEL", "")
-    ).strip()
+    headers = {
+        "Authorization": "Bearer " + api_token,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
 
-    if selected_model:
-        params["model"] = selected_model
+    output_directory = os.path.dirname(output_path)
 
-    headers = {"Accept": "image/*"}
-
-    if secret:
-        headers["Authorization"] = "Bearer " + secret
+    if output_directory:
+        os.makedirs(output_directory, exist_ok=True)
 
     retryable_statuses = {408, 429, 500, 502, 503, 504}
 
     for attempt in range(3):
         try:
-            response = requests.get(
+            response = requests.post(
                 url,
-                params=params,
                 headers=headers,
-                timeout=(20, 240),
+                json=payload,
+                timeout=(30, 240),
             )
+
         except requests.RequestException as error:
             if attempt < 2:
                 time.sleep(2 ** attempt)
                 continue
 
             raise RuntimeError(
-                f"Image service connection failed: {error}"
+                f"Cloudflare connection failed: {error}"
             ) from error
 
         if response.status_code == 200:
-            content_type = response.headers.get(
-                "content-type", ""
-            ).lower()
-
-            if not content_type.startswith("image/"):
-                raise RuntimeError(
-                    "Image service returned something other than an image. "
-                    f"Content type: {content_type}"
-                )
-
             try:
-                image = Image.open(BytesIO(response.content))
+                content_type = response.headers.get(
+                    "content-type", ""
+                ).lower()
+
+                if content_type.startswith("image/"):
+                    image_bytes = response.content
+
+                else:
+                    data = response.json()
+
+                    if not data.get("success", True):
+                        raise RuntimeError(
+                            str(data.get("errors", data))
+                        )
+
+                    result = data.get("result", {})
+                    encoded_image = result.get("image")
+
+                    if not encoded_image:
+                        raise RuntimeError(
+                            "Cloudflare returned no image. "
+                            + str(data)[:500]
+                        )
+
+                    image_bytes = base64.b64decode(
+                        encoded_image
+                    )
+
+                image = Image.open(
+                    BytesIO(image_bytes)
+                ).convert("RGB")
+
                 image.verify()
-            except (UnidentifiedImageError, OSError) as error:
+
+                # Reopen after verify, then save consistently as PNG.
+                image = Image.open(
+                    BytesIO(image_bytes)
+                ).convert("RGB")
+
+                image.save(output_path, format="PNG")
+
+                return output_path
+
+            except (
+                ValueError,
+                KeyError,
+                UnidentifiedImageError,
+                OSError,
+            ) as error:
                 raise RuntimeError(
-                    "The generated image is invalid or corrupted."
+                    f"Cloudflare returned an invalid image: {error}"
                 ) from error
 
-            with open(output_path, "wb") as output_file:
-                output_file.write(response.content)
-
-            return output_path
-
-        error_text = response.text[:700].strip()
+        error_text = response.text[:1000].strip()
 
         if response.status_code in (401, 403):
             raise RuntimeError(
-                "Pollinations authentication failed. Check your "
-                "POLLINATIONS_API_KEY secret. "
-                + error_text
-            )
-
-        if response.status_code == 402:
-            raise RuntimeError(
-                "The image service rejected the request because "
-                "the account may not have sufficient available credits. "
+                "Cloudflare authentication failed. Check your "
+                "CLOUDFLARE_API_TOKEN and its Workers AI permissions. "
                 + error_text
             )
 
         if response.status_code == 404:
             raise RuntimeError(
-                "Image endpoint or requested model was not found (404). "
-                "Check the API endpoint and model settings. "
+                "Cloudflare account, endpoint, or model was not found. "
+                "Check CLOUDFLARE_ACCOUNT_ID and the model name. "
+                + error_text
+            )
+
+        if response.status_code == 429:
+            if attempt < 2:
+                time.sleep(2 ** attempt)
+                continue
+
+            raise RuntimeError(
+                "Cloudflare rate limit or daily allowance reached. "
                 + error_text
             )
 
@@ -132,11 +212,32 @@ def generate_cloud_image(
             continue
 
         raise RuntimeError(
-            f"Cloud image generation failed: HTTP "
-            f"{response.status_code}. {error_text}"
+            f"Cloudflare image generation failed: "
+            f"HTTP {response.status_code}. {error_text}"
         )
 
-    raise RuntimeError("Image generation failed after multiple attempts.")
+    raise RuntimeError(
+        "Cloudflare image generation failed after retries."
+    )
+
+
+# Backward-compatible function name.
+def generate_cloud_image(
+    prompt,
+    output_path,
+    width,
+    height,
+    api_key=None,
+    model=None,
+):
+    return generate_cloudflare_image(
+        prompt=prompt,
+        output_path=output_path,
+        width=width,
+        height=height,
+        api_token=api_key,
+        model=model,
+    )
 
 
 # ============================================================
@@ -157,6 +258,7 @@ def generate_local_image(
         raise ValueError("Local AI endpoint is empty.")
 
     directory = os.path.dirname(output_path)
+
     if directory:
         os.makedirs(directory, exist_ok=True)
 
@@ -189,8 +291,9 @@ def generate_local_image(
 
     if response.status_code != 200:
         raise RuntimeError(
-            f"Local image generation failed: HTTP "
-            f"{response.status_code}\n{response.text[:1000]}"
+            f"Local image generation failed: "
+            f"HTTP {response.status_code}\n"
+            + response.text[:1000]
         )
 
     try:
@@ -203,19 +306,18 @@ def generate_local_image(
     images = data.get("images")
 
     if not images:
-        raise RuntimeError("Local AI server returned no image.")
+        raise RuntimeError(
+            "Local AI server returned no image."
+        )
 
     try:
         image_bytes = base64.b64decode(images[0])
-        image = Image.open(BytesIO(image_bytes))
-        image.verify()
+        image = Image.open(BytesIO(image_bytes)).convert("RGB")
+        image.save(output_path, format="PNG")
     except Exception as error:
         raise RuntimeError(
             f"Could not decode local AI image: {error}"
         ) from error
-
-    with open(output_path, "wb") as output_file:
-        output_file.write(image_bytes)
 
     return output_path
 
@@ -229,12 +331,13 @@ def save_uploaded_image(uploaded_file, output_path):
         raise ValueError("No image was uploaded.")
 
     directory = os.path.dirname(output_path)
+
     if directory:
         os.makedirs(directory, exist_ok=True)
 
     try:
         image = Image.open(uploaded_file).convert("RGB")
-        image.save(output_path, "PNG")
+        image.save(output_path, format="PNG")
     except Exception as error:
         raise RuntimeError(
             f"Could not process uploaded image: {error}"
@@ -257,13 +360,16 @@ def generate_scene_image(
     local_endpoint=None,
     api_key=None,
 ):
-    if mode == "Free Cloud":
-        return generate_cloud_image(
+    if mode in (
+        "Cloudflare Workers AI",
+        "Free Cloud",
+    ):
+        return generate_cloudflare_image(
             prompt=prompt,
             output_path=output_path,
             width=width,
             height=height,
-            api_key=api_key,
+            api_token=api_key,
         )
 
     elif mode == "Local AI":
@@ -285,4 +391,3 @@ def generate_scene_image(
         raise ValueError(
             f"Unknown image generation mode: {mode}"
     )
-    
