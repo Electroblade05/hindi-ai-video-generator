@@ -162,12 +162,11 @@ caption_enabled = st.sidebar.checkbox(
 image_mode = st.sidebar.selectbox(
     "Image Generation Mode",
     [
-        "Free Cloud",
+        "Cloudflare Workers AI",
         "Local AI",
         "Upload Image",
     ],
 )
-
 
 # ============================================================
 # LOCAL IMAGE SERVER
