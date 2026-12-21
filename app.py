@@ -48,7 +48,7 @@ from renderer import (
     create_thumbnail_from_image,
 )
 
-from stock_media import search_pixabay, search_all_stock_images, download_stock_media
+from stock_media import (search_pixabay, search_all_stock_images, search_all_stock_videos, download_stock_media)
 from source_analyzer import assess_uploaded_image, create_scene_plan, split_narration_into_scenes
 
 
