@@ -53,7 +53,7 @@ def search_pixabay(query, api_key, media_type="video", exclude_ids=None):
         "url": url, "page_url": hit.get("pageURL", "https://pixabay.com/"),
         "creator": hit.get("user", "Pixabay contributor"), "id": hit.get("id"),
         "tags": hit.get("tags", ""), "media_type": media_type, "provider": "Pixabay",
-        "attribution": f"Image by {hit.get('user', 'Pixabay contributor')} on Pixabay",
+        "attribution": f"{'Video' if media_type == 'video' else 'Image'} by {hit.get('user', 'Pixabay contributor')} on Pixabay",
     }
 
 
