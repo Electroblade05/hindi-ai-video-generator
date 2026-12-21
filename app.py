@@ -48,7 +48,6 @@ from renderer import (
     create_thumbnail_from_image,
 )
 
-from runway_video import generate_runway_video
 from stock_media import search_pixabay, download_stock_media
 from source_analyzer import assess_uploaded_image, create_scene_plan
 
@@ -94,7 +93,7 @@ st.markdown(
     """
 Create videos using Hinglish or English narration and your choice of visual style.
 
-Choose between real AI-generated video, your current image-animation workflow, licensed stock media, or a hybrid scene-by-scene workflow.
+Choose image animation, licensed stock media, or an automatic hybrid mix.
 
 The app creates:
 
@@ -165,34 +164,20 @@ production_mode = st.sidebar.selectbox(
     "Video Production Mode",
     [
         "Image Animation (Current project)",
-        "Real AI Video (Runway API)",
         "Stock Media (Pixabay)",
         "Hybrid (Automatic Mix)",
     ],
-    help="Hybrid automatically mixes Pixabay stock video, stock images, generated image animation, and Runway AI-video segments within each narration scene.",
+    help="Hybrid automatically mixes Pixabay stock video, stock images, and generated image animation within each narration scene.",
 )
 
-runway_api_key = get_app_secret("RUNWAYML_API_SECRET")
 pixabay_api_key = get_app_secret("PIXABAY_API_KEY")
 
-ai_clip_duration = st.sidebar.selectbox(
-    "AI video clip length",
-    [5, 10, 15],
-    index=0,
-    help="Each AI-video scene is generated as a real moving clip, then fitted to the narration length.",
-)
-
-if production_mode == "Real AI Video (Runway API)":
-    st.sidebar.warning(
-        "Runway is a paid API. A parent/guardian should manage paid access and the API key. "
-        "The app will show an estimate and require confirmation before generating."
-    )
-elif production_mode == "Stock Media (Pixabay)":
+if production_mode == "Stock Media (Pixabay)":
     st.sidebar.info("Pixabay mode needs PIXABAY_API_KEY in Streamlit secrets.")
 elif production_mode == "Hybrid (Automatic Mix)":
     st.sidebar.info(
         "Automatic mode: each scene is split into short visual segments and mixed from "
-        "Pixabay stock video, generated image animation, Runway AI video, and Pixabay stock images. "
+        "Pixabay stock video, generated image animation, and Pixabay stock images. "
         "No per-scene source selection is needed."
     )
 
@@ -378,8 +363,6 @@ for i in range(int(scene_count)):
 
     if production_mode == "Hybrid (Automatic Mix)":
         scene_visual_mode = "Hybrid (Automatic Mix)"
-    elif production_mode == "Real AI Video (Runway API)":
-        scene_visual_mode = "AI Video (Runway)"
     elif production_mode == "Stock Media (Pixabay)":
         scene_visual_mode = "Stock Media (Pixabay)"
     else:
@@ -406,33 +389,8 @@ for i in range(int(scene_count)):
 # API VALIDATION AND COST NOTICE
 # ============================================================
 
-ai_scene_count = sum(1 for scene in scenes if scene["visual_mode"] == "AI Video (Runway)")
 hybrid_scene_count = sum(1 for scene in scenes if scene["visual_mode"] == "Hybrid (Automatic Mix)")
 stock_scene_count = sum(1 for scene in scenes if scene["visual_mode"] == "Stock Media (Pixabay)")
-
-# Estimate one Runway clip for every four Hybrid segments.
-hybrid_ai_clip_estimate = 0
-for scene in scenes:
-    if scene["visual_mode"] == "Hybrid (Automatic Mix)":
-        estimated_seconds = max(1.0, len(scene["narration"].split()) / 2.5)
-        segment_count = max(8, int((estimated_seconds + 5.99) // 6))
-        hybrid_ai_clip_estimate += (segment_count + 3) // 4
-
-total_ai_clip_estimate = ai_scene_count + hybrid_ai_clip_estimate
-paid_ai_permission = False
-if total_ai_clip_estimate:
-    estimated_usd = total_ai_clip_estimate * ai_clip_duration * 0.09
-    st.warning(
-        f"Estimated Runway usage: about ${estimated_usd:.2f} USD for "
-        f"up to {total_ai_clip_estimate} AI-video clip(s), before tax. "
-        "Hybrid estimates are based on narration length and may vary. "
-        "This estimate uses Kling 3.0 Standard at $0.09 per generated second. "
-        "Actual billing is controlled by the provider."
-    )
-    paid_ai_permission = st.checkbox(
-        "I have parent/guardian permission to use paid Runway video generation.",
-        value=False,
-    )
 
 if stock_scene_count or hybrid_scene_count:
     st.caption(
@@ -479,9 +437,7 @@ if generate:
                     "effect": "auto",
                     "uploaded_file": uploaded_scene_files[scene_index] if scene_index < len(uploaded_scene_files) else None,
                     "visual_mode": "Hybrid (Automatic Mix)" if production_mode == "Hybrid (Automatic Mix)" else (
-                        "AI Video (Runway)" if production_mode == "Real AI Video (Runway API)" else (
-                            "Stock Media (Pixabay)" if production_mode == "Stock Media (Pixabay)" else "Image Animation"
-                        )
+                        "Stock Media (Pixabay)" if production_mode == "Stock Media (Pixabay)" else "Image Animation"
                     ),
                 }
                 for scene_index, item in enumerate(planned_scenes)
@@ -523,11 +479,6 @@ if generate:
             st.error(f"Scene {number}: Visual prompt is empty.")
             st.stop()
 
-        if visual_mode == "AI Video (Runway)" or is_hybrid:
-            if not runway_api_key:
-                st.error("Runway API key missing. Add RUNWAYML_API_SECRET to Streamlit secrets.")
-                st.stop()
-
         if visual_mode == "Stock Media (Pixabay)" or is_hybrid:
             if not pixabay_api_key:
                 st.error("Pixabay API key missing. Add PIXABAY_API_KEY to Streamlit secrets.")
@@ -540,10 +491,6 @@ if generate:
             if "127.0.0.1" in local_endpoint or "localhost" in local_endpoint:
                 st.error("A hosted Streamlit app cannot use localhost. Enter a publicly reachable HTTPS endpoint.")
                 st.stop()
-
-    if total_ai_clip_estimate and not paid_ai_permission:
-        st.error("Please confirm parent/guardian permission before using the paid Runway API.")
-        st.stop()
 
     # ========================================================
     # CLEAN OLD OUTPUT
@@ -794,7 +741,7 @@ if generate:
                         SCENES_DIR,
                         f"scene_{number:02d}_hybrid_{segment_number:02d}.mp4",
                     )
-                    source_type = segment_index % 4
+                    source_type = segment_index % 3
 
                     if source_type == 0:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock video...")
@@ -805,7 +752,7 @@ if generate:
                             loop_video_to_duration(raw_path, segment_path, segment_duration, width=width, height=height)
                             stock_attributions.append(asset)
                         else:
-                            source_type = 3
+                            source_type = 2
 
                     if source_type == 1:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — approved upload or AI image...")
@@ -826,16 +773,7 @@ if generate:
                         )
 
                     elif source_type == 2:
-                        status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — Runway AI video...")
-                        raw_path = os.path.join(SCENES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_runway.mp4")
-                        generate_runway_video(
-                            prompt=hybrid_prompt + ", distinct continuous visual beat, shot " + str(segment_number),
-                            output_path=raw_path, api_key=runway_api_key,
-                            width=width, height=height, duration=ai_clip_duration,
-                        )
-                        loop_video_to_duration(raw_path, segment_path, segment_duration, width=width, height=height)
-
-                    if source_type == 3:
+                        status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
                         asset = cached_pixabay_search(scene["prompt"] + " photography", pixabay_api_key, "image")
                         if asset:
@@ -869,25 +807,6 @@ if generate:
                     segment_videos.append(segment_path)
 
                 concatenate_videos(video_files=segment_videos, output_path=scene_video)
-
-            elif visual_mode == "AI Video (Runway)":
-                status.write(f"### Scene {number}: Generating real AI video...")
-                raw_clip = os.path.join(SCENES_DIR, f"scene_{number:02d}_runway.mp4")
-                generate_runway_video(
-                    prompt=scene["prompt"].strip() + ", " + style_prompt,
-                    output_path=raw_clip,
-                    api_key=runway_api_key,
-                    width=width,
-                    height=height,
-                    duration=ai_clip_duration,
-                )
-                loop_video_to_duration(
-                    input_path=raw_clip,
-                    output_path=scene_video,
-                    duration=duration,
-                    width=width,
-                    height=height,
-                )
 
             elif visual_mode == "Stock Media (Pixabay)":
                 status.write(f"### Scene {number}: Searching Pixabay stock footage...")
