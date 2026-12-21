@@ -33,7 +33,26 @@ from renderer import (
     concatenate_audio,
     mux_audio,
     burn_captions,
+    loop_video_to_duration,
 )
+
+from runway_video import generate_runway_video
+from stock_media import search_pixabay, download_stock_media
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def cached_pixabay_search(query, api_key, media_type):
+    return search_pixabay(query, api_key, media_type)
+
+
+def get_app_secret(name):
+    value = os.getenv(name)
+    if value:
+        return value
+    try:
+        return st.secrets.get(name, "")
+    except Exception:
+        return ""
 
 from utils import (
     clean_output,
@@ -281,9 +300,22 @@ for i in range(int(scene_count)):
         key=f"effect_{i}",
     )
 
+    if production_mode == "Hybrid (choose per scene)":
+        scene_visual_mode = st.selectbox(
+            "Visual source for this scene",
+            ["Image Animation", "AI Video (Runway)", "Stock Media (Pixabay)"],
+            key=f"visual_source_{i}",
+        )
+    elif production_mode == "Real AI Video (Runway API)":
+        scene_visual_mode = "AI Video (Runway)"
+    elif production_mode == "Stock Media (Pixabay)":
+        scene_visual_mode = "Stock Media (Pixabay)"
+    else:
+        scene_visual_mode = "Image Animation"
+
     uploaded_file = None
 
-    if image_mode == "Upload Image":
+    if image_mode == "Upload Image" and scene_visual_mode == "Image Animation":
 
         uploaded_file = st.file_uploader(
             "Upload Scene Image",
@@ -302,9 +334,34 @@ for i in range(int(scene_count)):
             "narration": narration,
             "effect": effect,
             "uploaded_file": uploaded_file,
+            "visual_mode": scene_visual_mode,
         }
     )
 
+
+# ============================================================
+# API VALIDATION AND COST NOTICE
+# ============================================================
+
+ai_scene_count = sum(1 for scene in scenes if scene["visual_mode"] == "AI Video (Runway)")
+stock_scene_count = sum(1 for scene in scenes if scene["visual_mode"] == "Stock Media (Pixabay)")
+
+paid_ai_permission = False
+if ai_scene_count:
+    estimated_usd = ai_scene_count * ai_clip_duration * 0.09
+    st.warning(
+        f"Runway estimate: about ${estimated_usd:.2f} USD for "
+        f"{ai_scene_count} AI-video scene(s), before any applicable tax. "
+        "This estimate uses Kling 3.0 Standard at $0.09 per generated second. "
+        "A parent/guardian should manage paid API access."
+    )
+    paid_ai_permission = st.checkbox(
+        "I have parent/guardian permission to use paid Runway video generation.",
+        value=False,
+    )
+
+if stock_scene_count:
+    st.caption("Pixabay stock mode needs PIXABAY_API_KEY in Streamlit secrets. Pixabay attribution will be shown with the finished video.")
 
 # ============================================================
 # GENERATE BUTTON
@@ -342,15 +399,25 @@ if generate:
 
             st.stop()
 
-        if image_mode != "Upload Image" and not prompt:
+        visual_mode = scene["visual_mode"]
 
-            st.error(
-                f"Scene {number}: Visual prompt is empty."
-            )
-
+        if visual_mode != "Image Animation" and not prompt:
+            st.error(f"Scene {number}: Visual prompt is empty.")
             st.stop()
 
-        if image_mode == "Remote Stable Diffusion API":
+        if visual_mode == "Image Animation" and image_mode != "Upload Image" and not prompt:
+            st.error(f"Scene {number}: Visual prompt is empty.")
+            st.stop()
+
+        if visual_mode == "AI Video (Runway)" and not runway_api_key:
+            st.error("Runway API key missing. Add RUNWAYML_API_SECRET to Streamlit secrets.")
+            st.stop()
+
+        if visual_mode == "Stock Media (Pixabay)" and not pixabay_api_key:
+            st.error("Pixabay API key missing. Add PIXABAY_API_KEY to Streamlit secrets.")
+            st.stop()
+
+        if visual_mode == "Image Animation" and image_mode == "Remote Stable Diffusion API":
             if not local_endpoint:
                 st.error("Enter a public HTTPS Stable Diffusion API URL, or select Cloudflare Workers AI.")
                 st.stop()
@@ -358,7 +425,7 @@ if generate:
                 st.error("A hosted Streamlit app cannot use localhost. Enter a publicly reachable HTTPS endpoint.")
                 st.stop()
 
-        if image_mode == "Upload Image":
+        if visual_mode == "Image Animation" and image_mode == "Upload Image":
 
             if scene["uploaded_file"] is None:
 
@@ -367,6 +434,10 @@ if generate:
                 )
 
                 st.stop()
+
+    if ai_scene_count and not paid_ai_permission:
+        st.error("Please confirm parent/guardian permission before using the paid Runway API.")
+        st.stop()
 
     # ========================================================
     # CLEAN OLD OUTPUT
@@ -394,6 +465,7 @@ if generate:
     audio_files = []
     subtitle_files = []
     scene_durations = []
+    stock_attributions = []
 
     progress = st.progress(0)
 
@@ -443,13 +515,13 @@ if generate:
         # IMAGE
         # ====================================================
 
-        status.write(
-            f"### Scene {number}: Creating image..."
-        )
+        if scene["visual_mode"] == "Image Animation":
+            status.write(
+                f"### Scene {number}: Creating image animation frames..."
+            )
 
-        try:
-
-            final_visual_prompt = scene["prompt"].strip() + ", " + style_prompt
+            try:
+                final_visual_prompt = scene["prompt"].strip() + ", " + style_prompt
             if image_mode == "Upload Image":
                 generate_scene_image(
                     mode=image_mode,
@@ -502,11 +574,18 @@ if generate:
 
             st.stop()
 
-        st.image(
-            image_path,
-            caption=f"Scene {number}",
-            width="stretch",
-        )
+            except Exception as error:
+                st.error(
+                    f"Scene {number} image generation failed:\n"
+                    + str(error)
+                )
+                st.stop()
+
+            st.image(
+                image_path,
+                caption=f"Scene {number} image preview",
+                width="stretch",
+            )
 
         # ====================================================
         # TTS
@@ -565,32 +644,79 @@ if generate:
         scene_durations.append(duration)
 
         # ====================================================
-        # MOTION VIDEO
+        # VISUAL VIDEO SOURCE
         # ====================================================
 
-        status.write(
-            f"### Scene {number}: Creating motion..."
-        )
-
+        visual_mode = scene["visual_mode"]
         try:
+            if visual_mode == "AI Video (Runway)":
+                status.write(f"### Scene {number}: Generating real AI video...")
+                raw_clip = os.path.join(SCENES_DIR, f"scene_{number:02d}_runway.mp4")
+                generate_runway_video(
+                    prompt=scene["prompt"].strip() + ", " + style_prompt,
+                    output_path=raw_clip,
+                    api_key=runway_api_key,
+                    width=width,
+                    height=height,
+                    duration=ai_clip_duration,
+                )
+                loop_video_to_duration(
+                    input_path=raw_clip,
+                    output_path=scene_video,
+                    duration=duration,
+                    width=width,
+                    height=height,
+                )
 
-            create_motion_scene(
-                image_path=image_path,
-                image_paths=frame_paths,
-                output_path=scene_video,
-                duration=duration,
-                width=width,
-                height=height,
-                effect=scene["effect"],
-            )
+            elif visual_mode == "Stock Media (Pixabay)":
+                status.write(f"### Scene {number}: Searching Pixabay stock footage...")
+                asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "video")
+                if asset:
+                    raw_clip = os.path.join(SCENES_DIR, f"scene_{number:02d}_pixabay.mp4")
+                    download_stock_media(asset, raw_clip)
+                    loop_video_to_duration(
+                        input_path=raw_clip,
+                        output_path=scene_video,
+                        duration=duration,
+                        width=width,
+                        height=height,
+                    )
+                    stock_attributions.append(asset)
+                else:
+                    status.write(f"### Scene {number}: No stock video found; searching for a stock image...")
+                    asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "image")
+                    if not asset:
+                        raise RuntimeError("Pixabay returned no matching video or image for this scene.")
+                    stock_image = os.path.join(IMAGES_DIR, f"scene_{number:02d}_pixabay.jpg")
+                    download_stock_media(asset, stock_image)
+                    create_motion_scene(
+                        image_path=stock_image,
+                        image_paths=[stock_image],
+                        output_path=scene_video,
+                        duration=duration,
+                        width=width,
+                        height=height,
+                        effect=scene["effect"],
+                    )
+                    stock_attributions.append(asset)
+
+            else:
+                status.write(f"### Scene {number}: Creating image-based animation...")
+                create_motion_scene(
+                    image_path=image_path,
+                    image_paths=frame_paths,
+                    output_path=scene_video,
+                    duration=duration,
+                    width=width,
+                    height=height,
+                    effect=scene["effect"],
+                )
 
         except Exception as error:
-
             st.error(
-                f"Scene {number} motion generation failed:\n"
+                f"Scene {number} video creation failed:\n"
                 + str(error)
             )
-
             st.stop()
 
         scene_videos.append(scene_video)
@@ -817,6 +943,14 @@ if generate:
     st.video(
         video_bytes
     )
+
+    if stock_attributions:
+        st.subheader("Stock media attribution")
+        for asset in stock_attributions:
+            st.write(
+                f"Pixabay contributor: {asset.get('creator', 'Unknown')} — "
+                f"{asset.get('page_url', 'https://pixabay.com/')}"
+            )
 
     st.download_button(
         label="⬇️ Download Final MP4",
