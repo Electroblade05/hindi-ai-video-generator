@@ -9,6 +9,13 @@ WIKIMEDIA_API = "https://commons.wikimedia.org/w/api.php"
 UNSPLASH_API = "https://api.unsplash.com/search/photos"
 PEXELS_API = "https://api.pexels.com/v1/search"
 PEXELS_VIDEO_API = "https://api.pexels.com/v1/videos/search"
+OPENVERSE_IMAGE_API = "https://api.openverse.org/v1/images/"
+INTERNET_ARCHIVE_SEARCH_API = "https://archive.org/advancedsearch.php"
+INTERNET_ARCHIVE_METADATA_API = "https://archive.org/metadata/"
+SMITHSONIAN_SEARCH_API = "https://api.si.edu/openaccess/api/v1.0/search"
+EUROPEANA_SEARCH_API = "https://api.europeana.eu/record/v2/search.json"
+FLICKR_REST_API = "https://api.flickr.com/services/rest/"
+COVERR_VIDEOS_API = "https://api.coverr.co/videos"
 
 
 def _clean_query(query):
@@ -230,12 +237,276 @@ def search_pexels_image(query, api_key, exclude_ids=None):
     return None
 
 
+
+def _rights_are_commercially_usable(rights):
+    """Conservative allow-list for assets intended for monetized video editing."""
+    value = (rights or "").lower()
+    if not value:
+        return False
+    blocked = ("by-nc", "noncommercial", "non-commercial", "all rights reserved",
+               "copyright", "unknown", "no known")
+    if any(term in value for term in blocked):
+        return False
+    allowed = ("creativecommons.org/publicdomain/zero", "creativecommons.org/publicdomain/mark",
+               "creativecommons.org/licenses/by/", "creativecommons.org/licenses/by-sa/",
+               "creativecommons.org/licenses/by/4", "creativecommons.org/licenses/by-sa/4",
+               "public domain", "cc0", "cc by", "cc by-sa")
+    return any(term in value for term in allowed)
+
+
+def search_openverse_image(query, exclude_ids=None):
+    """Search openly licensed images; anonymous access is available within rate limits."""
+    try:
+        response = requests.get(
+            OPENVERSE_IMAGE_API,
+            params={"q": _clean_query(query), "page_size": 30,
+                    "license": "cc0,by,by-sa", "mature": "false"},
+            timeout=45,
+            headers={"User-Agent": "NovaTrailVideoGenerator/1.0 (educational video app)"},
+        )
+        response.raise_for_status()
+        results = response.json().get("results", [])
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Openverse image search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for item in results:
+        item_id = str(item.get("id", ""))
+        url = item.get("url")
+        license_code = (item.get("license") or "").lower()
+        if not item_id or item_id in excluded or not url:
+            continue
+        if license_code not in ("cc0", "by", "by-sa"):
+            continue
+        return {
+            "url": url, "page_url": item.get("foreign_landing_url") or item.get("detail_url") or "https://openverse.org/",
+            "creator": item.get("creator") or "Openverse contributor",
+            "id": "openverse:" + item_id, "tags": item.get("title") or "Openverse image",
+            "media_type": "image", "provider": "Openverse",
+            "licence": (license_code.upper() + " " + str(item.get("license_version") or "")).strip(),
+            "licence_url": item.get("license_url", ""),
+            "attribution": item.get("attribution") or f"{item.get('title', 'Image')} by {item.get('creator', 'unknown creator')} ({license_code})",
+        }
+    return None
+
+
+def search_internet_archive(query, media_type="video", exclude_ids=None):
+    """Search Internet Archive and download only files with an explicit reusable licence."""
+    clean = _clean_query(query)
+    mediatype = "movies" if media_type == "video" else "image"
+    params = {
+        "q": f"({clean}) AND mediatype:{mediatype}",
+        "fl[]": ["identifier", "title", "creator", "licenseurl", "description"],
+        "rows": 30, "output": "json",
+    }
+    try:
+        response = requests.get(INTERNET_ARCHIVE_SEARCH_API, params=params, timeout=45)
+        response.raise_for_status()
+        docs = response.json().get("response", {}).get("docs", [])
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Internet Archive {media_type} search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    extensions = (".mp4", ".m4v", ".mov", ".webm", ".ogv", ".avi") if media_type == "video" else (".jpg", ".jpeg", ".png", ".webp")
+    for doc in docs:
+        identifier = str(doc.get("identifier", ""))
+        rights = doc.get("licenseurl", "")
+        if not identifier or identifier in excluded or not _rights_are_commercially_usable(rights):
+            continue
+        try:
+            meta_response = requests.get(INTERNET_ARCHIVE_METADATA_API + quote(identifier), timeout=35)
+            meta_response.raise_for_status()
+            files = meta_response.json().get("files", [])
+        except (requests.RequestException, ValueError):
+            continue
+        candidates = [
+            f for f in files
+            if str(f.get("name", "")).lower().endswith(extensions)
+            and not f.get("private") and not f.get("source") == "metadata"
+        ]
+        if not candidates:
+            continue
+        # Prefer MP4 for videos and larger image originals, while avoiding thumbnails.
+        if media_type == "video":
+            candidates.sort(key=lambda f: (not f["name"].lower().endswith(".mp4"), -int(f.get("size") or 0)))
+        else:
+            candidates.sort(key=lambda f: -int(f.get("size") or 0))
+        filename = candidates[0]["name"]
+        title = doc.get("title") or identifier
+        creator = doc.get("creator") or "Internet Archive contributor"
+        return {
+            "url": f"https://archive.org/download/{quote(identifier)}/{quote(filename)}",
+            "page_url": f"https://archive.org/details/{quote(identifier)}",
+            "creator": creator, "id": identifier, "tags": title,
+            "media_type": media_type, "provider": "Internet Archive",
+            "licence": rights, "licence_url": rights,
+            "attribution": f"{title} — {creator}; rights: {rights}",
+        }
+    return None
+
+
+def search_smithsonian_image(query, api_key, exclude_ids=None):
+    """Search Smithsonian Open Access; only accept media explicitly marked CC0."""
+    if not api_key:
+        return None
+    try:
+        response = requests.get(
+            SMITHSONIAN_SEARCH_API,
+            params={"q": _clean_query(query), "api_key": api_key.strip(),
+                    "rows": 30, "start": 0, "online_media_type": "Images"},
+            timeout=45,
+        )
+        response.raise_for_status()
+        rows = response.json().get("response", {}).get("rows", [])
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Smithsonian search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for row in rows:
+        content = row.get("content") or {}
+        identifier = str(content.get("descriptiveNonRepeating", {}).get("record_ID", ""))
+        media = content.get("online_media", {}).get("media", [])
+        if not identifier or identifier in excluded:
+            continue
+        for item in media:
+            if not item.get("content"):
+                continue
+            usage = item.get("usage") or {}
+            rights = " ".join(str(usage.get(k, "")) for k in ("access", "usage", "creditLine"))
+            if "cc0" not in rights.lower() and "public domain" not in rights.lower():
+                continue
+            return {
+                "url": item["content"],
+                "page_url": content.get("descriptiveNonRepeating", {}).get("record_link") or "https://www.si.edu/openaccess/",
+                "creator": item.get("idsId") or "Smithsonian Institution",
+                "id": identifier, "tags": content.get("freetext", {}).get("title", [{}])[0].get("content", "Smithsonian object"),
+                "media_type": "image", "provider": "Smithsonian Open Access",
+                "licence": "CC0 / Public Domain", "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+                "attribution": f"Smithsonian Open Access — {identifier} (CC0/Public Domain)",
+            }
+    return None
+
+
+def search_europeana_image(query, api_key, exclude_ids=None):
+    """Search Europeana and accept only records with commercial-friendly rights statements."""
+    if not api_key:
+        return None
+    try:
+        response = requests.get(
+            EUROPEANA_SEARCH_API,
+            params={"wskey": api_key.strip(), "query": _clean_query(query),
+                    "media": "true", "thumbnail": "true", "rows": 30,
+                    "qf": 'RIGHTS:"http://creativecommons.org/publicdomain/zero/1.0/" OR RIGHTS:"http://creativecommons.org/licenses/by/4.0/" OR RIGHTS:"http://creativecommons.org/licenses/by-sa/4.0/" OR RIGHTS:"http://creativecommons.org/publicdomain/mark/1.0/"'},
+            timeout=45,
+        )
+        response.raise_for_status()
+        items = response.json().get("items", [])
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Europeana search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for item in items:
+        identifier = str(item.get("id", ""))
+        rights = item.get("rights", [""])[0] if item.get("rights") else ""
+        previews = item.get("edmPreview") or []
+        image_url = (item.get("edmIsShownBy") or [None])[0] or (previews[0] if previews else None)
+        if not identifier or identifier in excluded or not image_url or not _rights_are_commercially_usable(rights):
+            continue
+        title = (item.get("title") or ["Europeana item"])[0]
+        creator = (item.get("dcCreator") or ["Europeana contributor"])[0]
+        return {
+            "url": image_url, "page_url": "https://www.europeana.eu/item" + identifier,
+            "creator": creator, "id": identifier, "tags": title,
+            "media_type": "image", "provider": "Europeana",
+            "licence": rights, "licence_url": rights,
+            "attribution": f"{title} — {creator}; rights: {rights}",
+        }
+    return None
+
+
+def search_flickr_image(query, api_key, exclude_ids=None):
+    """Search Flickr photos. Enable only after explicit permission for commercial API use."""
+    if not api_key:
+        return None
+    try:
+        response = requests.get(
+            FLICKR_REST_API,
+            params={"method": "flickr.photos.search", "api_key": api_key.strip(),
+                    "text": _clean_query(query), "format": "json", "nojsoncallback": 1,
+                    "per_page": 30, "media": "photos", "content_type": 1,
+                    "license": "4,5,9,10",
+                    "extras": "url_o,url_l,license,owner_name"},
+            timeout=45,
+        )
+        response.raise_for_status()
+        photos = response.json().get("photos", {}).get("photo", [])
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Flickr search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for photo in photos:
+        photo_id = str(photo.get("id", ""))
+        url = photo.get("url_o") or photo.get("url_l")
+        if not photo_id or photo_id in excluded or not url:
+            continue
+        licence_names = {"4": "CC BY 2.0", "5": "CC BY-SA 2.0", "9": "CC0", "10": "Public Domain Mark"}
+        licence = licence_names.get(str(photo.get("license")), "See Flickr licence")
+        owner = photo.get("ownername", "Flickr contributor")
+        return {
+            "url": url, "page_url": f"https://www.flickr.com/photos/{photo.get('owner', '')}/{photo_id}",
+            "creator": owner, "id": "flickr:" + photo_id, "tags": photo.get("title", "Flickr photo"),
+            "media_type": "image", "provider": "Flickr",
+            "licence": licence, "licence_url": "https://www.flickr.com/creativecommons/",
+            "attribution": f"{photo.get('title', 'Photo')} by {owner} on Flickr ({licence})",
+        }
+    return None
+
+
+def search_coverr_video(query, api_key, exclude_ids=None):
+    """Search Coverr's official stock video API; API key required."""
+    if not api_key:
+        return None
+    try:
+        response = requests.get(
+            COVERR_VIDEOS_API,
+            params={"query": _clean_query(query), "page": 0, "page_size": 30,
+                    "filter": "is_premium:false", "urls": "true"},
+            headers={"x-api-key": api_key.strip()},
+            timeout=45,
+        )
+        response.raise_for_status()
+        hits = response.json().get("hits", [])
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Coverr video search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for item in hits:
+        item_id = str(item.get("id", ""))
+        urls = item.get("urls") or {}
+        url = urls.get("mp4_download") or urls.get("mp4")
+        if not item_id or item_id in excluded or not url:
+            continue
+        return {
+            "url": url, "page_url": f"https://coverr.co/videos/{item_id}",
+            "creator": "Coverr", "id": "coverr:" + item_id,
+            "tags": item.get("title") or item.get("description") or "Coverr video",
+            "media_type": "video", "provider": "Coverr",
+            "licence": "Coverr licence (verify current terms)",
+            "licence_url": "https://coverr.co/license",
+            "attribution": f"{item.get('title', 'Stock video')} — Coverr",
+        }
+    return None
+
+
 def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=None,
-                            pexels_api_key=None, exclude_ids=None):
+                            pexels_api_key=None, openverse_enabled=True,
+                            smithsonian_api_key=None, europeana_api_key=None,
+                            flickr_api_key=None, flickr_commercial_approved=False,
+                            exclude_ids=None):
     """Try every configured image provider in order; return the first unused match."""
     providers = [
         ("NASA", lambda: search_nasa_image(query, exclude_ids)),
         ("Wikimedia Commons", lambda: search_wikimedia_image(query, exclude_ids)),
+        ("Openverse", lambda: search_openverse_image(query, exclude_ids) if openverse_enabled else None),
+        ("Internet Archive", lambda: search_internet_archive(query, "image", exclude_ids)),
+        ("Smithsonian Open Access", lambda: search_smithsonian_image(query, smithsonian_api_key, exclude_ids)),
+        ("Europeana", lambda: search_europeana_image(query, europeana_api_key, exclude_ids)),
+        ("Flickr", lambda: search_flickr_image(query, flickr_api_key, exclude_ids)
+         if flickr_commercial_approved else None),
         ("Pixabay", lambda: search_pixabay(query, pixabay_api_key, "image", exclude_ids)
          if pixabay_api_key else None),
         ("Unsplash", lambda: search_unsplash_image(query, unsplash_access_key, exclude_ids)),
@@ -383,12 +654,13 @@ def search_pexels_video(query, api_key, exclude_ids=None):
 
 
 def search_all_stock_videos(query, pixabay_api_key=None, pexels_api_key=None,
-                            exclude_ids=None):
+                            coverr_api_key=None, exclude_ids=None):
     """Try configured stock-video providers and return the first unused clip."""
     providers = [
         ("Pixabay", lambda: search_pixabay(query, pixabay_api_key, "video", exclude_ids)
          if pixabay_api_key else None),
         ("Pexels", lambda: search_pexels_video(query, pexels_api_key, exclude_ids)),
+        ("Coverr", lambda: search_coverr_video(query, coverr_api_key, exclude_ids)),
         ("NASA", lambda: search_nasa_video(query, exclude_ids)),
         ("Wikimedia Commons", lambda: search_wikimedia_video(query, exclude_ids)),
     ]
