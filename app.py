@@ -157,17 +157,41 @@ else:
 
 
 # ============================================================
+# VIDEO VISUAL STYLE
+# ============================================================
+
+video_style = st.sidebar.selectbox(
+    "Video Style",
+    ["Cinematic", "2D Animated Explainer"],
+    help="The 2D option follows the illustrated science-explainer look used in the earlier WASP-76b video.",
+)
+
+
+# ============================================================
 # VIDEO PRODUCTION MODE
 # ============================================================
 
-production_mode = st.sidebar.selectbox(
-    "Video Production Mode",
-    [
+if video_style == "2D Animated Explainer":
+    production_mode_options = ["Image Animation (Current project)"]
+    production_help = (
+        "The WASP-76b-style 2D look uses generated illustrated keyframes and "
+        "camera movement so stock footage does not break the visual style."
+    )
+else:
+    production_mode_options = [
         "Image Animation (Current project)",
         "Stock Media (Pixabay)",
         "Hybrid (Automatic Mix)",
-    ],
-    help="Hybrid automatically mixes Pixabay stock video, stock images, and generated image animation within each narration scene.",
+    ]
+    production_help = (
+        "Choose generated image animation, licensed Pixabay stock media, "
+        "or an automatic mix of both."
+    )
+
+production_mode = st.sidebar.selectbox(
+    "Video Production Mode",
+    production_mode_options,
+    help=production_help,
 )
 
 pixabay_api_key = get_app_secret("PIXABAY_API_KEY")
@@ -176,20 +200,15 @@ if production_mode == "Stock Media (Pixabay)":
     st.sidebar.info("Pixabay mode needs PIXABAY_API_KEY in Streamlit secrets.")
 elif production_mode == "Hybrid (Automatic Mix)":
     st.sidebar.info(
-        "Automatic mode: each scene is split into short visual segments and mixed from "
-        "Pixabay stock video, generated image animation, and Pixabay stock images. "
-        "No per-scene source selection is needed."
+        "Automatic mode mixes Pixabay stock video, generated image animation, "
+        "and Pixabay stock images within each narration scene."
     )
 
-
-# VIDEO VISUAL STYLE
-# ============================================================
-
-video_style = st.sidebar.selectbox(
-    "Video Style",
-    ["Cinematic", "2D Animated Explainer"],
-    help="2D mode creates AI-generated keyframes with transitions; it is not full character-rig animation.",
-)
+# Keep the 2D art direction consistent by avoiding photographic stock footage.
+if video_style == "2D Animated Explainer":
+    st.sidebar.info(
+        "2D mode is locked to Image Animation to preserve the illustrated style."
+    )
 
 if video_style == "2D Animated Explainer":
     # Match the polished illustrated science-explainer look used in the
