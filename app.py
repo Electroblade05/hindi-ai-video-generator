@@ -515,7 +515,6 @@ if generate:
     # ========================================================
 
     scene_videos = []
-    audio_files = []
     subtitle_files = []
     scene_durations = []
     stock_attributions = []
@@ -523,8 +522,49 @@ if generate:
     used_stock_asset_ids = set()
 
     progress = st.progress(0)
-
     status = st.empty()
+
+    # Generate the entire script in one Edge TTS request, producing one
+    # continuous audio file instead of separate MP3 files per scene.
+    full_narration = "\\n\\n".join(
+        str(scene["narration"]).strip()
+        for scene in scenes
+        if str(scene.get("narration", "")).strip()
+    )
+    narration_path = os.path.join(AUDIO_DIR, "full_narration.mp3")
+    status.write(f"### Creating one continuous {language} narration...")
+    try:
+        generate_voice(
+            text=full_narration,
+            output_path=narration_path,
+            voice=selected_voice,
+            rate=speech_rate,
+            pitch=voice_pitch,
+        )
+        total_narration_duration = get_media_duration(narration_path)
+        if total_narration_duration <= 0:
+            raise RuntimeError("Could not determine the full narration duration.")
+    except Exception as error:
+        st.error("Full narration generation failed:\\n" + str(error))
+        st.stop()
+
+    # Estimate scene cut points from narration length. These affect only
+    # visual/caption timing; the audio remains one continuous file.
+    scene_weights = [
+        max(len(str(scene.get("narration", "")).strip()), 1)
+        for scene in scenes
+    ]
+    total_weight = sum(scene_weights) or 1
+    elapsed = 0.0
+    for scene_index, weight in enumerate(scene_weights):
+        if scene_index == len(scene_weights) - 1:
+            scene_duration = total_narration_duration - elapsed
+        else:
+            scene_duration = total_narration_duration * weight / total_weight
+        scene_durations.append(max(scene_duration, 0.1))
+        elapsed += scene_durations[-1]
+
+    audio_files = [narration_path]
 
     # ========================================================
     # PROCESS EACH SCENE
@@ -550,11 +590,6 @@ if generate:
             os.path.join(IMAGES_DIR, f"scene_{number:02d}_frame_{frame:02d}.png")
             for frame in range(1, 8)
         ]
-
-        audio_path = os.path.join(
-            AUDIO_DIR,
-            f"scene_{number:02d}.mp3",
-        )
 
         scene_video = os.path.join(
             SCENES_DIR,
@@ -645,60 +680,10 @@ if generate:
                 width="stretch",
             )
 
-        # TTS
-        # ====================================================
-
-        status.write(
-            f"### Scene {number}: Creating {language} narration..."
-        )
-
-        try:
-
-            generate_voice(
-                text=scene["narration"],
-                output_path=audio_path,
-                voice=selected_voice,
-                rate=speech_rate,
-                pitch=voice_pitch,
-            )
-
-        except Exception as error:
-
-            st.error(
-                f"Scene {number} {language} TTS failed:\n"
-                + str(error)
-            )
-
-            st.stop()
-
-        audio_files.append(audio_path)
-
-        # ====================================================
-        # AUDIO DURATION
-        # ====================================================
-
-        try:
-
-            duration = get_media_duration(
-                audio_path
-            )
-
-        except Exception as error:
-
-            st.error(
-                f"Scene {number} audio duration detection failed:\n"
-                + str(error)
-            )
-
-            st.stop()
-
-        # Keep the video slightly longer than audio.
-        duration = max(
-            1.0,
-            duration + 0.15,
-        )
-
-        scene_durations.append(duration)
+        # AUDIO TIMING
+        # This scene gets an estimated visual duration. Narration is generated
+        # once for the full script and is not split at scene boundaries.
+        duration = scene_durations[index]
 
         # ====================================================
         # VISUAL VIDEO SOURCE
@@ -942,26 +927,8 @@ if generate:
         "### 🎙️ Combining narration..."
     )
 
-    combined_audio = os.path.join(
-        FINAL_DIR,
-        "combined_audio.mp3",
-    )
-
-    try:
-
-        concatenate_audio(
-            audio_files=audio_files,
-            output_path=combined_audio,
-        )
-
-    except Exception as error:
-
-        st.error(
-            "Audio combination failed:\n"
-            + str(error)
-        )
-
-        st.stop()
+    # Use the single original Edge TTS output directly; do not concatenate MP3s.
+    combined_audio = narration_path
 
     # ========================================================
     # MUX AUDIO + VIDEO
