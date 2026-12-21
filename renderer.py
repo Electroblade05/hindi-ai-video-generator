@@ -1,5 +1,6 @@
 
 import os
+import re
 import subprocess
 
 from config import FONT_DIR
