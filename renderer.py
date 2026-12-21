@@ -188,56 +188,163 @@ def mux_audio(video_path, audio_path, output_path):
     return output_path
 
 
+def _ass_time(seconds):
+    value = max(0.0, float(seconds))
+    hours = int(value // 3600)
+    minutes = int((value % 3600) // 60)
+    whole = int(value % 60)
+    centiseconds = int(round((value - int(value)) * 100))
+    if centiseconds >= 100:
+        whole += 1
+        centiseconds = 0
+    return f"{hours}:{minutes:02d}:{whole:02d}.{centiseconds:02d}"
+
+
+def _scene_brightness(video_path, duration):
+    """Sample one representative frame and return its mean luminance."""
+    import tempfile
+    from PIL import Image, ImageStat
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as temp:
+        frame_path = temp.name
+    try:
+        seek = max(0.0, min(float(duration) * 0.35, max(0.0, float(duration) - 0.1)))
+        result = subprocess.run(
+            [FFMPEG, "-y", "-ss", str(seek), "-i", video_path,
+             "-frames:v", "1", "-vf", "scale=96:96", frame_path],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            check=False,
+        )
+        if result.returncode != 0 or not os.path.isfile(frame_path):
+            return 90.0
+        with Image.open(frame_path) as image:
+            return ImageStat.Stat(image.convert("L")).mean[0]
+    finally:
+        if os.path.exists(frame_path):
+            os.remove(frame_path)
+
+
+def _write_adaptive_ass(subtitle_path, output_path, scene_video_paths, scene_durations, width, height):
+    """Create per-caption ASS styling using scene brightness and caption length."""
+    import re
+
+    base_size = max(28, min(58, int(height * 0.026)))
+    brightness = []
+    for index, path in enumerate(scene_video_paths or []):
+        duration = scene_durations[index] if index < len(scene_durations) else 1.0
+        brightness.append(_scene_brightness(path, duration))
+
+    with open(subtitle_path, "r", encoding="utf-8-sig") as source:
+        raw = source.read().strip()
+    blocks = re.split(r"\n\s*\n", raw)
+    events = []
+    offsets = []
+    total = 0.0
+    for duration in (scene_durations or []):
+        offsets.append(total)
+        total += float(duration)
+
+    for block in blocks:
+        lines = block.strip().splitlines()
+        if len(lines) < 3 or " --> " not in lines[1]:
+            continue
+        start_text, end_text = lines[1].split(" --> ", 1)
+
+        def parse_srt(value):
+            hours, minutes, rest = value.replace(",", ".").split(":")
+            return int(hours) * 3600 + int(minutes) * 60 + float(rest)
+
+        start = parse_srt(start_text)
+        end = parse_srt(end_text)
+        scene_index = 0
+        for idx, offset in enumerate(offsets):
+            if start >= offset:
+                scene_index = idx
+            else:
+                break
+        light_bg = brightness[scene_index] >= 132 if scene_index < len(brightness) else False
+        # ASS colours are encoded as AABBGGRR.
+        text_colour = "&H005B1F0B" if light_bg else "&H0000D7FF"
+        outline_colour = "&H00FFFFFF" if light_bg else "&H00000000"
+        caption = "\\N".join(lines[2:]).replace("{", "(").replace("}", ")")
+        length = max(len(line) for line in lines[2:])
+        font_size = int(base_size * (0.88 if length > 28 else (1.08 if length < 15 else 1.0)))
+        override = (
+            "{\\c" + text_colour
+            + "&\\3c" + outline_colour
+            + "&\\fs" + str(font_size) + "}"
+        )
+        events.append(
+            "Dialogue: 0," + _ass_time(start) + "," + _ass_time(end)
+            + ",Default,,0,0,0,," + override + caption
+        )
+
+    header = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: " + str(width)
+        + "\nPlayResY: " + str(height)
+        + "\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Default,Noto Sans Devanagari," + str(base_size)
+        + ",&H0000D7FF,&H000000FF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,3,1.2,2,80,80,"
+        + str(max(55, int(height * 0.075))) + ",1\n\n"
+        "[Events]\n"
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+    with open(output_path, "w", encoding="utf-8") as output:
+        output.write(header + "\n".join(events) + "\n")
+    return output_path
+
+
 def burn_captions(
     video_path,
     subtitle_path,
-    output_path
+    output_path,
+    scene_video_paths=None,
+    scene_durations=None,
 ):
-    """Burn compact Hindi/English subtitles into video."""
-
+    """Burn scene-aware, coloured captions with adaptive size and contrast."""
     if not os.path.isfile(video_path):
         raise FileNotFoundError(video_path)
-
     if not os.path.isfile(subtitle_path):
         raise FileNotFoundError(subtitle_path)
-
     prepare_output(output_path)
 
-    def escape_path(path):
-        path = os.path.abspath(path).replace("\\", "/")
-
-        for char in ("\\", ":", "'", ",", "[", "]"):
-            path = path.replace(
-                char, "\\" + char
-            )
-
-        return path
-
-    subtitle = escape_path(subtitle_path)
-    fonts = escape_path(FONT_DIR)
-
-    # Compact subtitle styling for vertical videos.
-    style = (
-        "FontName=Noto Sans Devanagari,"
-        "FontSize=44,"
-        "Bold=1,"
-        "PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,"
-        "BorderStyle=1,"
-        "Outline=3,"
-        "Shadow=1.2,"
-        "Alignment=2,"
-        "MarginL=80,"
-        "MarginR=80,"
-        "MarginV=150,"
-        "WrapStyle=2"
+    probe = subprocess.run(
+        [FFMPEG, "-i", video_path],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
     )
+    match = re.search(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})", probe.stderr)
+    width, height = (int(match.group(1)), int(match.group(2))) if match else (1080, 1920)
 
-    subtitle_filter = (
-        f"subtitles=filename='{subtitle}'"
-        f":fontsdir='{fonts}'"
-        f":force_style='{style}'"
-    )
+    ass_path = os.path.splitext(output_path)[0] + ".ass"
+    if scene_video_paths and scene_durations:
+        subtitle_input = _write_adaptive_ass(
+            subtitle_path, ass_path, scene_video_paths, scene_durations, width, height
+        )
+        subtitle_filter = f"ass='{os.path.abspath(subtitle_input).replace(chr(92), '/')}'"
+    else:
+        font_size = max(28, min(58, int(height * 0.026)))
+        def escape_path(path):
+            path = os.path.abspath(path).replace("\\", "/")
+            for char in ("\\", ":", "'", ",", "[", "]"):
+                path = path.replace(char, "\\" + char)
+            return path
+        subtitle = escape_path(subtitle_path)
+        fonts = escape_path(FONT_DIR)
+        style = (
+            "FontName=Noto Sans Devanagari,"
+            f"FontSize={font_size},Bold=1,"
+            "PrimaryColour=&H0000D7FF,OutlineColour=&H00000000,"
+            "BorderStyle=1,Outline=3,Shadow=1.2,Alignment=2,"
+            "MarginL=80,MarginR=80,MarginV=150,WrapStyle=2"
+        )
+        subtitle_filter = (
+            f"subtitles=filename='{subtitle}'"
+            f":fontsdir='{fonts}':force_style='{style}'"
+        )
 
     run_ffmpeg([
         FFMPEG, "-y",
@@ -253,7 +360,6 @@ def burn_captions(
         "-movflags", "+faststart",
         output_path
     ])
-
     return output_path
 
 
