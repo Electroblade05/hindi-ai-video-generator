@@ -322,6 +322,25 @@ if image_mode == "Remote Stable Diffusion API":
 
 
 # ============================================================
+# OPTIONAL YOUTUBE SOURCE
+# ============================================================
+
+st.subheader("🔗 Optional YouTube source")
+source_url = st.text_input(
+    "Paste a YouTube video URL (optional)",
+    placeholder="https://www.youtube.com/watch?v=...",
+    help="If provided, the app analyses accessible captions and creates a fresh narration and visual plan. It does not download or copy the source video.",
+)
+source_adaptation = st.selectbox(
+    "How should the new video use the source?",
+    [
+        "Original explainer (same topic)",
+        "Scene-by-scene adaptation (new narration and visuals)",
+    ],
+    help="Both options create a new video. The adaptation follows broad ideas and progression, not copied dialogue or exact shots.",
+)
+
+# ============================================================
 # SCENE COUNT
 # ============================================================
 
@@ -400,43 +419,78 @@ if generate:
         "Image Animation"
     )
 
-    if not full_narration_input.strip():
-        st.error("Enter your complete narration before generating the video.")
-        st.stop()
-    if not overall_visual_prompt.strip():
-        st.error("Enter one overall visual prompt before generating the video.")
-        st.stop()
+    if source_url.strip():
+        try:
+            st.info("Analysing YouTube captions and building the visual plan...")
+            planned_scenes, source_video_id = create_scene_plan(
+                url=source_url.strip(),
+                adaptation=source_adaptation,
+                language=language,
+                scene_count=int(scene_count),
+                account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
+                api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
+            )
+            scenes = [
+                {
+                    "prompt": item["prompt"],
+                    "narration": item["narration"],
+                    "effect": "auto",
+                    "uploaded_file": None,
+                    "visual_mode": scene_visual_mode,
+                }
+                for item in planned_scenes
+            ]
+            st.success(
+                f"Source analysed. Created {len(scenes)} original scenes from accessible captions "
+                f"for video ID {source_video_id}."
+            )
+            with st.expander("Review the automatically created scene plan", expanded=False):
+                for scene_index, planned in enumerate(scenes, start=1):
+                    st.markdown(f"**Scene {scene_index} — Visual prompt**")
+                    st.write(planned["prompt"])
+                    st.markdown("**New narration**")
+                    st.write(planned["narration"])
+        except Exception as error:
+            st.error(f"YouTube source analysis failed: {error}")
+            st.stop()
+    else:
+        if not full_narration_input.strip():
+            st.error("Enter your complete narration, or provide a YouTube URL.")
+            st.stop()
+        if not overall_visual_prompt.strip():
+            st.error("Enter one overall visual prompt before generating the video.")
+            st.stop()
 
-    try:
-        st.info("Automatically dividing your narration into scenes and planning matching visuals...")
-        planned_scenes = create_visual_scene_plan(
-            narration=full_narration_input.strip(),
-            visual_direction=overall_visual_prompt.strip(),
-            language=language,
-            scene_count=int(scene_count),
-            account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
-            api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
-        )
-        scenes = [
-            {
-                "prompt": item["prompt"],
-                "narration": item["narration"],
-                "effect": "auto",
-                "uploaded_file": None,
-                "visual_mode": scene_visual_mode,
-            }
-            for item in planned_scenes
-        ]
-        st.success(f"Created {len(scenes)} visual scenes from your single narration and visual prompt.")
-        with st.expander("Review the automatically created scene plan", expanded=False):
-            for scene_index, planned in enumerate(scenes, start=1):
-                st.markdown(f"**Scene {scene_index} — Visual prompt**")
-                st.write(planned["prompt"])
-                st.markdown("**Narration segment**")
-                st.write(planned["narration"])
-    except Exception as error:
-        st.error(f"Automatic scene planning failed: {error}")
-        st.stop()
+        try:
+            st.info("Automatically dividing your narration into scenes and planning matching visuals...")
+            planned_scenes = create_visual_scene_plan(
+                narration=full_narration_input.strip(),
+                visual_direction=overall_visual_prompt.strip(),
+                language=language,
+                scene_count=int(scene_count),
+                account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
+                api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
+            )
+            scenes = [
+                {
+                    "prompt": item["prompt"],
+                    "narration": item["narration"],
+                    "effect": "auto",
+                    "uploaded_file": None,
+                    "visual_mode": scene_visual_mode,
+                }
+                for item in planned_scenes
+            ]
+            st.success(f"Created {len(scenes)} visual scenes from your single narration and visual prompt.")
+            with st.expander("Review the automatically created scene plan", expanded=False):
+                for scene_index, planned in enumerate(scenes, start=1):
+                    st.markdown(f"**Scene {scene_index} — Visual prompt**")
+                    st.write(planned["prompt"])
+                    st.markdown("**Narration segment**")
+                    st.write(planned["narration"])
+        except Exception as error:
+            st.error(f"Automatic scene planning failed: {error}")
+            st.stop()
 
     # ========================================================
     # VALIDATION
