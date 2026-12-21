@@ -84,13 +84,13 @@ def fetch_youtube_transcript(url):
 
 def split_narration_into_scenes(narration, scene_count):
     """Split narration into ordered scene segments without changing its wording."""
-    narration = re.sub(r"\\s+", " ", str(narration or "")).strip()
+    narration = re.sub(r"\s+", " ", str(narration or "")).strip()
     if len(narration) < 20:
         raise ValueError("The narration is too short. Add a little more detail.")
     count = max(1, min(int(scene_count), 30))
     sentences = [
         part.strip()
-        for part in re.split(r"(?<=[.!?।])\\s+", narration)
+        for part in re.split(r"(?<=[.!?।])\s+", narration)
         if part.strip()
     ]
     if not sentences:
