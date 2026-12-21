@@ -82,6 +82,132 @@ def fetch_youtube_transcript(url):
         ) from error
 
 
+def create_visual_scene_plan(narration, visual_direction, language, scene_count, account_id, api_token):
+    """
+    Split a single user narration into scene-sized verbatim segments, then ask
+    the text model for one matching visual prompt per segment. The narration
+    itself is never rewritten by the model.
+    """
+    narration = re.sub(r"\\s+", " ", str(narration or "")).strip()
+    visual_direction = str(visual_direction or "").strip()
+    count = max(1, min(int(scene_count), 30))
+
+    if len(narration) < 20:
+        raise ValueError("The narration is too short. Add a little more detail.")
+    if not visual_direction:
+        raise ValueError("The overall visual direction is empty.")
+
+    # Prefer sentence boundaries so the narration remains natural when read.
+    sentences = [
+        part.strip()
+        for part in re.split(r"(?<=[.!?।])\\s+", narration)
+        if part.strip()
+    ]
+    if not sentences:
+        sentences = [narration]
+
+    count = min(count, max(1, len(narration.split())))
+    scene_segments = []
+
+    if len(sentences) >= count:
+        total_words = sum(max(1, len(item.split())) for item in sentences)
+        cursor = 0
+        remaining_words = total_words
+        for scene_index in range(count):
+            remaining_scenes = count - scene_index
+            if remaining_scenes == 1:
+                selected = sentences[cursor:]
+            else:
+                target = remaining_words / remaining_scenes
+                selected = []
+                selected_words = 0
+                max_end = len(sentences) - (remaining_scenes - 1)
+                while cursor < max_end:
+                    sentence = sentences[cursor]
+                    words = max(1, len(sentence.split()))
+                    if selected and abs(selected_words - target) <= abs((selected_words + words) - target):
+                        break
+                    selected.append(sentence)
+                    selected_words += words
+                    cursor += 1
+                    if selected_words >= target:
+                        break
+            if not selected:
+                selected = [sentences[cursor]]
+                cursor += 1
+            scene_segments.append(" ".join(selected))
+            remaining_words -= sum(max(1, len(item.split())) for item in selected)
+    else:
+        # If there are fewer sentences than requested scenes, divide by words.
+        words = narration.split()
+        for scene_index in range(count):
+            start = round(scene_index * len(words) / count)
+            end = round((scene_index + 1) * len(words) / count)
+            segment = " ".join(words[start:end]).strip()
+            if segment:
+                scene_segments.append(segment)
+
+    if not scene_segments:
+        scene_segments = [narration]
+
+    numbered_segments = "\\n".join(
+        f"SCENE {index + 1} NARRATION: {segment}"
+        for index, segment in enumerate(scene_segments)
+    )
+    prompt = f"""
+You are an expert science-documentary visual director.
+Create exactly {len(scene_segments)} distinct visual prompts, one for each narration segment below.
+Language: {language}
+OVERALL VISUAL DIRECTION (must be followed throughout):
+{visual_direction}
+
+Rules:
+- Each visual must directly illustrate its corresponding narration segment.
+- Keep the same art direction, recurring subject designs, colour logic and visual identity across all scenes.
+- Make each scene visually distinct; vary wide shots, medium shots, close-ups, diagrams and environmental views where appropriate.
+- Be scientifically accurate. Do not invent objects, actions or scientific claims.
+- Prompts must describe only the visual image/shot, not narration or subtitles.
+- No text, labels, captions, logos or watermarks inside generated images.
+- Return ONLY valid JSON: an array of objects with one key, visual_prompt.
+Narration segments:
+{numbered_segments}
+"""
+    result = _cloudflare_request(
+        TEXT_MODEL,
+        {
+            "messages": [
+                {"role": "system", "content": "Return only valid JSON. Follow the requested schema exactly."},
+                {"role": "user", "content": prompt},
+            ],
+            "max_tokens": 3500,
+            "temperature": 0.3,
+        },
+        account_id,
+        api_token,
+    )
+    generated = result.get("response") or result.get("output") or ""
+    match = re.search(r"\\[\\s*\\{.*\\}\\s*\\]", generated, re.S)
+    if not match:
+        raise RuntimeError("The AI did not return a valid visual scene plan. Please try again.")
+    try:
+        visuals = json.loads(match.group(0))
+    except json.JSONDecodeError as error:
+        raise RuntimeError("The generated visual scene plan was not valid JSON.") from error
+    if not isinstance(visuals, list) or len(visuals) != len(scene_segments):
+        raise RuntimeError("The AI returned an unexpected number of visual scenes.")
+
+    scenes = []
+    for index, visual in enumerate(visuals):
+        visual_prompt = str(visual.get("visual_prompt", "")).strip()
+        if not visual_prompt:
+            raise RuntimeError(f"Scene {index + 1} is missing its visual prompt.")
+        scenes.append({
+            "prompt": visual_prompt,
+            "narration": scene_segments[index],
+        })
+    return scenes
+
+
 def create_scene_plan(url, adaptation, language, scene_count, account_id, api_token):
     transcript, video_id = fetch_youtube_transcript(url)
     if adaptation == "Original explainer (same topic)":
