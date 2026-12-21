@@ -408,7 +408,7 @@ hybrid_ai_clip_estimate = 0
 for scene in scenes:
     if scene["visual_mode"] == "Hybrid (Automatic Mix)":
         estimated_seconds = max(1.0, len(scene["narration"].split()) / 2.5)
-        segment_count = max(4, int((estimated_seconds + 5.99) // 6))
+        segment_count = max(8, int((estimated_seconds + 5.99) // 6))
         hybrid_ai_clip_estimate += (segment_count + 3) // 4
 
 total_ai_clip_estimate = ai_scene_count + hybrid_ai_clip_estimate
@@ -708,7 +708,7 @@ if generate:
             if visual_mode == "Hybrid (Automatic Mix)":
                 # Automatically mix four visual sources within each narration scene.
                 # The sequence repeats for longer scenes; no per-scene choice is required.
-                segment_count = max(4, int((duration + 5.99) // 6))
+                segment_count = max(8, int((duration + 5.99) // 6))
                 segment_duration = duration / segment_count
                 segment_videos = []
                 hybrid_prompt = scene["prompt"].strip() + ", " + style_prompt
