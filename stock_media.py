@@ -8,7 +8,7 @@ NASA_SEARCH_API = "https://images-api.nasa.gov/search"
 WIKIMEDIA_API = "https://commons.wikimedia.org/w/api.php"
 UNSPLASH_API = "https://api.unsplash.com/search/photos"
 PEXELS_API = "https://api.pexels.com/v1/search"
-PEXELS_VIDEO_API = "https://api.pexels.com/videos/search"
+PEXELS_VIDEO_API = "https://api.pexels.com/v1/videos/search"
 
 
 def _clean_query(query):
