@@ -49,7 +49,7 @@ from renderer import (
 )
 
 from stock_media import search_pixabay, download_stock_media
-from source_analyzer import assess_uploaded_image, create_scene_plan, create_visual_scene_plan
+from source_analyzer import assess_uploaded_image, create_scene_plan, split_narration_into_scenes
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
@@ -355,30 +355,37 @@ scene_count = st.number_input(
 
 
 # ============================================================
-# SINGLE NARRATION + SINGLE VISUAL DIRECTION
+# ONE CONTINUOUS NARRATION + SCENE-BY-SCENE VISUAL PROMPTS
 # ============================================================
 
-st.subheader("🎙️ Complete Narration")
+st.subheader("🎙️ Complete Narration — one audio track")
 full_narration_input = st.text_area(
     narration_label,
     height=260,
     placeholder=narration_placeholder + " Add the complete narration for your video here.",
-    help="Write or paste the entire narration once. The app generates one continuous voice track.",
+    help="Enter the full narration once. The app creates one continuous audio file for the entire video.",
 )
 
-st.subheader("🎨 Overall Visual Prompt")
-overall_visual_prompt = st.text_area(
-    "Describe the overall visuals for the whole video",
-    height=150,
-    placeholder=(
-        "A polished 2D science explainer about WASP-76b, showing the giant "
-        "orange exoplanet, its nearby star, the extreme atmosphere and iron rain. "
-        "Keep the same illustrated art direction throughout."
-        if video_style == "2D Animated Explainer"
-        else "A cinematic science documentary about an exoplanet, with wide space views, close-up atmospheric details and scientifically accurate environments."
-    ),
-    help="This is one overall visual direction. AI creates a different matching visual prompt for each scene automatically.",
+st.subheader("🎨 Visual Prompts — one prompt per scene")
+st.caption(
+    "Write a separate visual prompt for every scene. Keep the same art direction and recurring subject details "
+    "across prompts. The narration remains one continuous audio track."
 )
+scene_visual_prompts = []
+for prompt_index in range(int(scene_count)):
+    scene_visual_prompts.append(
+        st.text_area(
+            f"Scene {prompt_index + 1} — Visual Prompt",
+            height=110,
+            placeholder=(
+                "2D illustrated science-explainer scene: describe the subject, setting, composition, "
+                "lighting, camera framing and movement. Keep the established WASP-76b visual style."
+                if video_style == "2D Animated Explainer"
+                else "Describe this scene's subject, environment, camera angle, lighting and movement."
+            ),
+            key=f"scene_visual_prompt_{prompt_index + 1}",
+        )
+    )
 
 scenes = []
 
@@ -457,39 +464,45 @@ if generate:
         if not full_narration_input.strip():
             st.error("Enter your complete narration, or provide a YouTube URL.")
             st.stop()
-        if not overall_visual_prompt.strip():
-            st.error("Enter one overall visual prompt before generating the video.")
+        missing_prompts = [
+            index + 1 for index, prompt in enumerate(scene_visual_prompts)
+            if not prompt.strip()
+        ]
+        if missing_prompts:
+            st.error(
+                "Add a visual prompt for every scene. Missing scene(s): "
+                + ", ".join(str(number) for number in missing_prompts)
+            )
             st.stop()
 
         try:
-            st.info("Automatically dividing your narration into scenes and planning matching visuals...")
-            planned_scenes = create_visual_scene_plan(
+            narration_segments = split_narration_into_scenes(
                 narration=full_narration_input.strip(),
-                visual_direction=overall_visual_prompt.strip(),
-                language=language,
                 scene_count=int(scene_count),
-                account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
-                api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
             )
+            if len(narration_segments) != len(scene_visual_prompts):
+                raise RuntimeError("The narration could not be divided across all visual scenes.")
             scenes = [
                 {
-                    "prompt": item["prompt"],
-                    "narration": item["narration"],
+                    "prompt": prompt.strip(),
+                    "narration": narration_segments[index],
                     "effect": "auto",
                     "uploaded_file": None,
                     "visual_mode": scene_visual_mode,
                 }
-                for item in planned_scenes
+                for index, prompt in enumerate(scene_visual_prompts)
             ]
-            st.success(f"Created {len(scenes)} visual scenes from your single narration and visual prompt.")
-            with st.expander("Review the automatically created scene plan", expanded=False):
+            st.success(
+                f"Created {len(scenes)} scene visuals. The full narration will be generated as one continuous audio track."
+            )
+            with st.expander("Review scene prompts and narration alignment", expanded=False):
                 for scene_index, planned in enumerate(scenes, start=1):
                     st.markdown(f"**Scene {scene_index} — Visual prompt**")
                     st.write(planned["prompt"])
-                    st.markdown("**Narration segment**")
+                    st.markdown("**Narration segment used for timing and captions**")
                     st.write(planned["narration"])
         except Exception as error:
-            st.error(f"Automatic scene planning failed: {error}")
+            st.error(f"Scene setup failed: {error}")
             st.stop()
 
     # ========================================================
