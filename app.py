@@ -817,7 +817,7 @@ remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
                             create_motion_scene(
                                 image_path=still_path, image_paths=[still_path],
                                 output_path=segment_path, duration=segment_duration,
-                                width=width, height=height, effect=scene["effect"],
+                                width=width, height=height, effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                             )
                             stock_attributions.append(asset)
                         else:
@@ -831,7 +831,7 @@ remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
                             create_motion_scene(
                                 image_path=still_path, image_paths=[still_path],
                                 output_path=segment_path, duration=segment_duration,
-                                width=width, height=height, effect=scene["effect"],
+                                width=width, height=height, effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                             )
 
                     if not os.path.isfile(segment_path):
@@ -887,7 +887,7 @@ remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
                         duration=duration,
                         width=width,
                         height=height,
-                        effect=scene["effect"],
+                        effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                     )
                     stock_attributions.append(asset)
 
@@ -900,7 +900,7 @@ remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
                     duration=duration,
                     width=width,
                     height=height,
-                    effect=scene["effect"],
+                    effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                 )
 
         except Exception as error:
@@ -1083,6 +1083,8 @@ remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
                 video_path=video_with_audio,
                 subtitle_path=combined_srt,
                 output_path=captioned_video,
+                scene_video_paths=scene_videos,
+                scene_durations=scene_durations,
             )
 
         except Exception as error:
