@@ -48,7 +48,7 @@ from renderer import (
     create_thumbnail_from_image,
 )
 
-from stock_media import search_pixabay, download_stock_media
+from stock_media import search_pixabay, search_all_stock_images, download_stock_media
 from source_analyzer import assess_uploaded_image, create_scene_plan, split_narration_into_scenes
 
 
@@ -180,12 +180,13 @@ if video_style == "2D Animated Explainer":
 else:
     production_mode_options = [
         "Image Animation (Current project)",
+        "Stock Images (All Providers)",
         "Stock Media (Pixabay)",
         "Hybrid (Automatic Mix)",
     ]
     production_help = (
-        "Choose generated image animation, licensed Pixabay stock media, "
-        "or an automatic mix of both."
+        "Choose generated image animation, stock images from NASA and other providers, "
+        "Pixabay stock video, or an automatic mix of both."
     )
 
 production_mode = st.sidebar.selectbox(
@@ -195,8 +196,12 @@ production_mode = st.sidebar.selectbox(
 )
 
 pixabay_api_key = get_app_secret("PIXABAY_API_KEY")
+unsplash_access_key = get_app_secret("UNSPLASH_ACCESS_KEY")
+pexels_api_key = get_app_secret("PEXELS_API_KEY")
 
-if production_mode == "Stock Media (Pixabay)":
+if production_mode == "Stock Images (All Providers)":
+    st.sidebar.info("Searches NASA and Wikimedia Commons without API keys, plus Pixabay, Unsplash and Pexels when their optional API keys are configured.")
+elif production_mode == "Stock Media (Pixabay)":
     st.sidebar.info("Pixabay mode needs PIXABAY_API_KEY in Streamlit secrets.")
 elif production_mode == "Hybrid (Automatic Mix)":
     st.sidebar.info(
@@ -429,8 +434,8 @@ stock_scene_count = sum(1 for scene in scenes if scene["visual_mode"] == "Stock 
 
 if stock_scene_count or hybrid_scene_count:
     st.caption(
-        "Pixabay stock mode needs PIXABAY_API_KEY in Streamlit secrets. "
-        "Contributor/source attribution will be shown with the finished video."
+        "Stock image search checks NASA and Wikimedia Commons, then uses Pixabay, Unsplash and Pexels when their API keys are configured. "
+        "Provider and contributor credits are listed after rendering."
     )
 
 
@@ -453,6 +458,7 @@ if generate:
     scene_visual_mode = (
         "Hybrid (Automatic Mix)" if production_mode == "Hybrid (Automatic Mix)" else
         "Stock Media (Pixabay)" if production_mode == "Stock Media (Pixabay)" else
+        "Stock Images (All Providers)" if production_mode == "Stock Images (All Providers)" else
         "Image Animation"
     )
 
@@ -889,7 +895,13 @@ if generate:
                     elif source_type == 2:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
-                        asset = cached_pixabay_search(scene["prompt"] + " photography", pixabay_api_key, "image", tuple(sorted(used_stock_asset_ids)))
+                        asset = search_all_stock_images(
+                            scene["prompt"] + " photography",
+                            pixabay_api_key=pixabay_api_key,
+                            unsplash_access_key=unsplash_access_key,
+                            pexels_api_key=pexels_api_key,
+                            exclude_ids=tuple(sorted(used_stock_asset_ids)),
+                        )
                         if asset:
                             if asset.get("id") is not None:
                                 used_stock_asset_ids.add(str(asset["id"]))
@@ -923,6 +935,33 @@ if generate:
                     segment_videos.append(segment_path)
 
                 concatenate_videos(video_files=segment_videos, output_path=scene_video)
+
+            elif visual_mode == "Stock Images (All Providers)":
+                status.write(f"### Scene {number}: Searching NASA and all configured stock image providers...")
+                asset = search_all_stock_images(
+                    scene["prompt"],
+                    pixabay_api_key=pixabay_api_key,
+                    unsplash_access_key=unsplash_access_key,
+                    pexels_api_key=pexels_api_key,
+                    exclude_ids=tuple(sorted(used_stock_asset_ids)),
+                )
+                if not asset:
+                    raise RuntimeError("No matching stock image was found. Try a more concrete visual prompt or configure optional provider API keys.")
+                if asset.get("id") is not None:
+                    used_stock_asset_ids.add(str(asset["id"]))
+                provider_slug = asset.get("provider", "stock").lower().replace(" ", "_")
+                stock_image = os.path.join(IMAGES_DIR, f"scene_{number:02d}_{provider_slug}.jpg")
+                download_stock_media(asset, stock_image)
+                create_motion_scene(
+                    image_path=stock_image,
+                    image_paths=[stock_image],
+                    output_path=scene_video,
+                    duration=duration,
+                    width=width,
+                    height=height,
+                    effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                )
+                stock_attributions.append(asset)
 
             elif visual_mode == "Stock Media (Pixabay)":
                 status.write(f"### Scene {number}: Searching Pixabay stock footage...")
@@ -1270,10 +1309,13 @@ if generate:
     if stock_attributions:
         st.subheader("Stock media attribution")
         for asset in stock_attributions:
-            st.write(
-                f"Pixabay contributor: {asset.get('creator', 'Unknown')} — "
-                f"{asset.get('page_url', 'https://pixabay.com/')}"
+            st.markdown(
+                f"- **{asset.get('provider', 'Stock provider')}** — "
+                f"{asset.get('attribution', asset.get('creator', 'Contributor'))} "
+                f"[Source]({asset.get('page_url', '')})"
             )
+            if asset.get("licence"):
+                st.caption(f"Licence: {asset.get('licence')} {asset.get('licence_url', '')}")
 
     st.download_button(
         label="⬇️ Download Final MP4",
