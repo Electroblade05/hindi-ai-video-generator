@@ -201,6 +201,7 @@ pexels_api_key = get_app_secret("PEXELS_API_KEY")
 
 if production_mode == "Stock Images (All Providers)":
     st.sidebar.info("Searches NASA and Wikimedia Commons without API keys, plus Pixabay, Unsplash and Pexels when their optional API keys are configured.")
+    st.sidebar.caption("Streamlit secrets: PIXABAY_API_KEY, UNSPLASH_ACCESS_KEY and PEXELS_API_KEY. NASA and Wikimedia Commons need no key.")
 elif production_mode == "Stock Media (Pixabay)":
     st.sidebar.info("Pixabay mode needs PIXABAY_API_KEY in Streamlit secrets.")
 elif production_mode == "Hybrid (Automatic Mix)":
