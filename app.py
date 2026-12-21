@@ -180,14 +180,12 @@ if video_style == "2D Animated Explainer":
 else:
     production_mode_options = [
         "Image Animation (Current project)",
-        "Stock Images (All Providers)",
-        "Stock Video Clips (All Providers)",
-        "Stock Media (Pixabay)",
+        "Stock Media (All Providers)",
         "Hybrid (Automatic Mix)",
     ]
     production_help = (
-        "Choose generated image animation, stock images, multi-provider stock video clips, "
-        "Pixabay-only stock video, or an automatic mix."
+        "Use one unified stock-media mode for images, video clips, or an automatic mix "
+        "from every configured provider. Hybrid also uses the full stock-media provider pool."
     )
 
 production_mode = st.sidebar.selectbox(
@@ -196,22 +194,31 @@ production_mode = st.sidebar.selectbox(
     help=production_help,
 )
 
+stock_media_type = "Automatic mix (images + video clips)"
+if production_mode == "Stock Media (All Providers)":
+    stock_media_type = st.sidebar.selectbox(
+        "Stock Media Type",
+        [
+            "Automatic mix (images + video clips)",
+            "Video clips only",
+            "Images only",
+        ],
+        help="Automatic mix alternates image and video sources across scenes, with a fallback to the other media type when a search has no result.",
+    )
+
 pixabay_api_key = get_app_secret("PIXABAY_API_KEY")
 unsplash_access_key = get_app_secret("UNSPLASH_ACCESS_KEY")
 pexels_api_key = get_app_secret("PEXELS_API_KEY")
 
-if production_mode == "Stock Images (All Providers)":
-    st.sidebar.info("Searches NASA and Wikimedia Commons without API keys, plus Pixabay, Unsplash and Pexels when their optional API keys are configured.")
-    st.sidebar.caption("Streamlit secrets: PIXABAY_API_KEY, UNSPLASH_ACCESS_KEY and PEXELS_API_KEY. NASA and Wikimedia Commons need no key.")
-elif production_mode == "Stock Video Clips (All Providers)":
-    st.sidebar.info("Searches Pixabay, Pexels, NASA and Wikimedia Commons for actual video clips.")
-    st.sidebar.caption("Streamlit secrets: PIXABAY_API_KEY and PEXELS_API_KEY. NASA and Wikimedia Commons need no key.")
-elif production_mode == "Stock Media (Pixabay)":
-    st.sidebar.info("Pixabay mode needs PIXABAY_API_KEY in Streamlit secrets.")
-elif production_mode == "Hybrid (Automatic Mix)":
+if production_mode in ("Stock Media (All Providers)", "Hybrid (Automatic Mix)"):
     st.sidebar.info(
-        "Automatic mode mixes Pixabay stock video, generated image animation, "
-        "and Pixabay stock images within each narration scene."
+        "Full stock pool: Pixabay, Pexels, NASA and Wikimedia Commons for video; "
+        "NASA, Wikimedia Commons, Pixabay, Unsplash and Pexels for images."
+    )
+    st.sidebar.caption(
+        "Optional Streamlit secrets: PIXABAY_API_KEY, PEXELS_API_KEY, "
+        "UNSPLASH_ACCESS_KEY. NASA and Wikimedia Commons need no API key. "
+        "Hybrid can use all of these providers without requiring a Pixabay key."
     )
 
 # Keep the 2D art direction consistent by avoiding photographic stock footage.
@@ -434,13 +441,11 @@ if uploaded_scene_images:
 # API VALIDATION AND COST NOTICE
 # ============================================================
 
-hybrid_scene_count = sum(1 for scene in scenes if scene["visual_mode"] == "Hybrid (Automatic Mix)")
-stock_scene_count = sum(1 for scene in scenes if scene["visual_mode"] in ("Stock Media (Pixabay)", "Stock Video Clips (All Providers)"))
-
-if stock_scene_count or hybrid_scene_count:
+if production_mode in ("Stock Media (All Providers)", "Hybrid (Automatic Mix)"):
     st.caption(
-        "Stock video clips: Pixabay, Pexels, NASA and Wikimedia Commons. Stock images: NASA, Wikimedia Commons, Pixabay, Unsplash and Pexels. "
-        "Provider and contributor credits are listed after rendering."
+        "Stock video: Pixabay, Pexels, NASA and Wikimedia Commons. "
+        "Stock images: NASA, Wikimedia Commons, Pixabay, Unsplash and Pexels. "
+        "Hybrid draws from the same complete stock pool. Provider and creator credits are listed after rendering."
     )
 
 
@@ -462,9 +467,7 @@ if generate:
 
     scene_visual_mode = (
         "Hybrid (Automatic Mix)" if production_mode == "Hybrid (Automatic Mix)" else
-        "Stock Media (Pixabay)" if production_mode == "Stock Media (Pixabay)" else
-        "Stock Video Clips (All Providers)" if production_mode == "Stock Video Clips (All Providers)" else
-        "Stock Images (All Providers)" if production_mode == "Stock Images (All Providers)" else
+        "Stock Media (All Providers)" if production_mode == "Stock Media (All Providers)" else
         "Image Animation"
     )
 
@@ -639,10 +642,8 @@ if generate:
             st.error(f"Scene {number}: Visual prompt is empty.")
             st.stop()
 
-        if visual_mode == "Stock Media (Pixabay)" or is_hybrid:
-            if not pixabay_api_key:
-                st.error("Pixabay API key missing. Add PIXABAY_API_KEY to Streamlit secrets.")
-                st.stop()
+        # Stock media has keyless NASA and Wikimedia sources, so API keys are
+        # optional. Configured Pixabay/Pexels/Unsplash keys simply expand results.
 
         if (visual_mode == "Image Animation" or is_hybrid) and image_mode == "Remote Stable Diffusion API":
             if not local_endpoint:
@@ -947,96 +948,92 @@ if generate:
 
                 concatenate_videos(video_files=segment_videos, output_path=scene_video)
 
-            elif visual_mode == "Stock Images (All Providers)":
-                status.write(f"### Scene {number}: Searching NASA and all configured stock image providers...")
-                asset = search_all_stock_images(
-                    scene["prompt"],
-                    pixabay_api_key=pixabay_api_key,
-                    unsplash_access_key=unsplash_access_key,
-                    pexels_api_key=pexels_api_key,
-                    exclude_ids=tuple(sorted(used_stock_asset_ids)),
-                )
-                if not asset:
-                    raise RuntimeError("No matching stock image was found. Try a more concrete visual prompt or configure optional provider API keys.")
-                if asset.get("id") is not None:
-                    used_stock_asset_ids.add(str(asset["id"]))
-                provider_slug = asset.get("provider", "stock").lower().replace(" ", "_")
-                stock_image = os.path.join(IMAGES_DIR, f"scene_{number:02d}_{provider_slug}.jpg")
-                download_stock_media(asset, stock_image)
-                create_motion_scene(
-                    image_path=stock_image,
-                    image_paths=[stock_image],
-                    output_path=scene_video,
-                    duration=duration,
-                    width=width,
-                    height=height,
-                    effect=choose_motion_effect(scene["prompt"], scene["narration"]),
-                )
-                stock_attributions.append(asset)
+            elif visual_mode == "Stock Media (All Providers)":
+                # One stock-media mode handles photos and video clips. In
+                # automatic mode, alternate the preferred media type by scene.
+                requested_type = stock_media_type
+                if requested_type == "Automatic mix (images + video clips)":
+                    requested_type = "Video clips only" if index % 2 == 0 else "Images only"
 
-            elif visual_mode == "Stock Video Clips (All Providers)":
-                status.write(f"### Scene {number}: Searching Pixabay, Pexels, NASA and Wikimedia video clips...")
-                asset = search_all_stock_videos(
-                    scene["prompt"],
-                    pixabay_api_key=pixabay_api_key,
-                    pexels_api_key=pexels_api_key,
-                    exclude_ids=tuple(sorted(used_stock_asset_ids)),
-                )
-                if not asset:
-                    raise RuntimeError("No matching stock video clip was found. Try a more concrete scene prompt or configure the optional API keys.")
-                if asset.get("id") is not None:
-                    used_stock_asset_ids.add(str(asset["id"]))
-                video_url_path = asset.get("url", "").split("?")[0]
-                video_ext = os.path.splitext(video_url_path)[1].lower()
-                if video_ext not in (".mp4", ".mov", ".m4v", ".webm", ".ogv", ".ogg"):
-                    video_ext = ".mp4"
-                provider_slug = asset.get("provider", "stock").lower().replace(" ", "_")
-                raw_clip = os.path.join(SCENES_DIR, f"scene_{number:02d}_{provider_slug}{video_ext}")
-                download_stock_media(asset, raw_clip)
-                loop_video_to_duration(
-                    input_path=raw_clip,
-                    output_path=scene_video,
-                    duration=duration,
-                    width=width,
-                    height=height,
-                )
-                stock_attributions.append(asset)
+                def find_stock_asset(media_choice):
+                    if media_choice == "Video clips only":
+                        return search_all_stock_videos(
+                            scene["prompt"],
+                            pixabay_api_key=pixabay_api_key,
+                            pexels_api_key=pexels_api_key,
+                            exclude_ids=tuple(sorted(used_stock_asset_ids)),
+                        )
+                    return search_all_stock_images(
+                        scene["prompt"],
+                        pixabay_api_key=pixabay_api_key,
+                        unsplash_access_key=unsplash_access_key,
+                        pexels_api_key=pexels_api_key,
+                        exclude_ids=tuple(sorted(used_stock_asset_ids)),
+                    )
 
-            elif visual_mode == "Stock Media (Pixabay)":
-                status.write(f"### Scene {number}: Searching Pixabay stock footage...")
-                asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "video", tuple(sorted(used_stock_asset_ids)))
+                status.write(f"### Scene {number}: Searching all stock providers ({requested_type.lower()})...")
+                asset = find_stock_asset(requested_type)
+                if not asset:
+                    alternate_type = "Images only" if requested_type == "Video clips only" else "Video clips only"
+                    status.write(f"### Scene {number}: No match; trying {alternate_type.lower()}...")
+                    asset = find_stock_asset(alternate_type)
+
                 if asset:
                     if asset.get("id") is not None:
                         used_stock_asset_ids.add(str(asset["id"]))
-                    raw_clip = os.path.join(SCENES_DIR, f"scene_{number:02d}_pixabay.mp4")
-                    download_stock_media(asset, raw_clip)
-                    loop_video_to_duration(
-                        input_path=raw_clip,
-                        output_path=scene_video,
-                        duration=duration,
+                    stock_attributions.append(asset)
+                    provider_slug = asset.get("provider", "stock").lower().replace(" ", "_")
+                    if asset.get("media_type") == "video":
+                        video_url_path = asset.get("url", "").split("?")[0]
+                        video_ext = os.path.splitext(video_url_path)[1].lower()
+                        if video_ext not in (".mp4", ".mov", ".m4v", ".webm", ".ogv", ".ogg"):
+                            video_ext = ".mp4"
+                        raw_clip = os.path.join(SCENES_DIR, f"scene_{number:02d}_{provider_slug}{video_ext}")
+                        download_stock_media(asset, raw_clip)
+                        loop_video_to_duration(
+                            input_path=raw_clip,
+                            output_path=scene_video,
+                            duration=duration,
+                            width=width,
+                            height=height,
+                        )
+                    else:
+                        image_ext = os.path.splitext(asset.get("url", "").split("?")[0])[1].lower()
+                        if image_ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                            image_ext = ".jpg"
+                        stock_image = os.path.join(IMAGES_DIR, f"scene_{number:02d}_{provider_slug}{image_ext}")
+                        download_stock_media(asset, stock_image)
+                        create_motion_scene(
+                            image_path=stock_image,
+                            image_paths=[stock_image],
+                            output_path=scene_video,
+                            duration=duration,
+                            width=width,
+                            height=height,
+                            effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                        )
+                else:
+                    # If both stock formats miss, preserve generation continuity.
+                    status.write(f"### Scene {number}: No stock result; generating an AI visual fallback...")
+                    fallback_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_stock_fallback.png")
+                    generate_scene_image(
+                        mode=image_mode,
+                        prompt=scene["prompt"].strip() + ", " + style_prompt,
+                        output_path=fallback_path,
                         width=width,
                         height=height,
+                        uploaded_file=None,
+                        local_endpoint=local_endpoint,
                     )
-                    stock_attributions.append(asset)
-                else:
-                    status.write(f"### Scene {number}: No stock video found; searching stock images...")
-                    asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "image", tuple(sorted(used_stock_asset_ids)))
-                    if not asset:
-                        raise RuntimeError("Pixabay returned no unused matching video or image for this scene.")
-                    if asset.get("id") is not None:
-                        used_stock_asset_ids.add(str(asset["id"]))
-                    stock_image = os.path.join(IMAGES_DIR, f"scene_{number:02d}_pixabay.jpg")
-                    download_stock_media(asset, stock_image)
                     create_motion_scene(
-                        image_path=stock_image,
-                        image_paths=[stock_image],
+                        image_path=fallback_path,
+                        image_paths=[fallback_path],
                         output_path=scene_video,
                         duration=duration,
                         width=width,
                         height=height,
                         effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                     )
-                    stock_attributions.append(asset)
 
             else:
                 status.write(f"### Scene {number}: Creating image-based animation...")
