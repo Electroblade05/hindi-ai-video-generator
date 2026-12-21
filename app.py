@@ -23,6 +23,16 @@ from video_generator import (
     create_motion_scene,
 )
 
+def choose_motion_effect(prompt, narration):
+    combined = (str(prompt) + " " + str(narration)).lower()
+    if any(word in combined for word in ("vast", "entire", "whole planet", "universe", "scale", "far away", "overview")):
+        return "zoom_out"
+    if any(word in combined for word in ("detail", "close-up", "close up", "focus", "reveal", "discover", "approach")):
+        return "zoom_in"
+    if any(word in combined for word in ("journey", "travels", "moving across", "orbit", "passes", "through space", "across")):
+        return "pan_right"
+    return "zoom_in"
+
 from captions import (
     create_scene_srt,
     combine_srt_files,
@@ -40,6 +50,7 @@ from renderer import (
 
 from runway_video import generate_runway_video
 from stock_media import search_pixabay, download_stock_media
+from source_analyzer import assess_uploaded_image, create_scene_plan
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
@@ -95,8 +106,8 @@ The app creates:
 )
 
 st.info(
-    "Enter narration in the language you select. "
-    "The app does not automatically translate text between languages."
+    "Enter narration manually, or paste a supported YouTube URL to analyse its transcript "
+    "and automatically build a fresh scene plan."
 )
 
 
@@ -270,11 +281,10 @@ thumbnail_title = st.sidebar.text_input(
 # ============================================================
 
 image_mode = st.sidebar.selectbox(
-    "Image Generation Mode",
+    "AI Image Provider",
     [
         "Cloudflare Workers AI",
         "Remote Stable Diffusion API",
-        "Upload Image",
     ],
 )
 
@@ -303,6 +313,21 @@ if image_mode == "Remote Stable Diffusion API":
 # ============================================================
 # SCENE COUNT
 # ============================================================
+
+st.subheader("🔗 Optional source video")
+source_url = st.text_input(
+    "Paste a YouTube video URL (optional)",
+    placeholder="https://www.youtube.com/watch?v=...",
+    help="The app analyses accessible captions/transcript. It does not download or copy the source video.",
+)
+source_adaptation = st.selectbox(
+    "How should the new video use the source?",
+    [
+        "Original explainer (same topic)",
+        "Scene-by-scene adaptation (new narration and visuals)",
+    ],
+    help="Both options create a new video. The second follows the broad sequence of ideas, not copied dialogue or exact shots.",
+)
 
 scene_count = st.number_input(
     "Number of scenes",
@@ -349,16 +374,7 @@ for i in range(int(scene_count)):
             placeholder=narration_placeholder,
         )
 
-    effect = st.selectbox(
-        "Motion Effect",
-        [
-            "zoom_in",
-            "zoom_out",
-            "pan_left",
-            "pan_right",
-        ],
-        key=f"effect_{i}",
-    )
+    effect = "auto"
 
     if production_mode == "Hybrid (Automatic Mix)":
         scene_visual_mode = "Hybrid (Automatic Mix)"
@@ -369,20 +385,11 @@ for i in range(int(scene_count)):
     else:
         scene_visual_mode = "Image Animation"
 
-    uploaded_file = None
-
-    if image_mode == "Upload Image" and scene_visual_mode == "Image Animation":
-
-        uploaded_file = st.file_uploader(
-            "Upload Scene Image",
-            type=[
-                "png",
-                "jpg",
-                "jpeg",
-                "webp",
-            ],
-            key=f"upload_{i}",
-        )
+    uploaded_file = st.file_uploader(
+        "Optional scene image (the AI will use it only if it fits)",
+        type=["png", "jpg", "jpeg", "webp"],
+        key=f"upload_{i}",
+    )
 
     scenes.append(
         {
@@ -450,6 +457,45 @@ generate = st.button(
 
 if generate:
 
+    # If a source URL is supplied, build all scenes from its accessible transcript.
+    if source_url.strip():
+        try:
+            st.info("Analysing source video transcript and building your scene plan...")
+            cloudflare_account_id = get_app_secret("CLOUDFLARE_ACCOUNT_ID")
+            cloudflare_api_token = get_app_secret("CLOUDFLARE_API_TOKEN")
+            planned_scenes, source_video_id = create_scene_plan(
+                url=source_url.strip(),
+                adaptation=source_adaptation,
+                language=language,
+                scene_count=int(scene_count),
+                account_id=cloudflare_account_id,
+                api_token=cloudflare_api_token,
+            )
+            scenes = [
+                {
+                    "prompt": item["prompt"],
+                    "narration": item["narration"],
+                    "effect": "auto",
+                    "uploaded_file": None,
+                    "visual_mode": "Hybrid (Automatic Mix)" if production_mode == "Hybrid (Automatic Mix)" else (
+                        "AI Video (Runway)" if production_mode == "Real AI Video (Runway API)" else (
+                            "Stock Media (Pixabay)" if production_mode == "Stock Media (Pixabay)" else "Image Animation"
+                        )
+                    ),
+                }
+                for item in planned_scenes
+            ]
+            st.success(f"Source analysed. Created {len(scenes)} original scenes from video ID {source_video_id}.")
+            for scene_index, planned in enumerate(scenes, start=1):
+                with st.expander(f"Review generated Scene {scene_index}", expanded=False):
+                    st.write("**Visual prompt**")
+                    st.write(planned["prompt"])
+                    st.write("**Narration**")
+                    st.write(planned["narration"])
+        except Exception as error:
+            st.error(f"Source-video analysis failed: {error}")
+            st.stop()
+
     # ========================================================
     # VALIDATION
     # ========================================================
@@ -472,7 +518,7 @@ if generate:
         visual_mode = scene["visual_mode"]
         is_hybrid = visual_mode == "Hybrid (Automatic Mix)"
 
-        if not prompt and not (visual_mode == "Image Animation" and image_mode == "Upload Image"):
+        if not prompt:
             st.error(f"Scene {number}: Visual prompt is empty.")
             st.stop()
 
@@ -486,11 +532,7 @@ if generate:
                 st.error("Pixabay API key missing. Add PIXABAY_API_KEY to Streamlit secrets.")
                 st.stop()
 
-        if is_hybrid and image_mode == "Upload Image":
-            st.error("Hybrid mode needs an AI image-generation provider. Select Cloudflare Workers AI or Remote Stable Diffusion API, not Upload Image.")
-            st.stop()
-
-        if (visual_mode == "Image Animation" or is_hybrid) and image_mode == "Remote Stable Diffusion API":
+remove hybrid upload check        if (visual_mode == "Image Animation" or is_hybrid) and image_mode == "Remote Stable Diffusion API":
             if not local_endpoint:
                 st.error("Enter a public HTTPS Stable Diffusion API URL, or select Cloudflare Workers AI.")
                 st.stop()
@@ -498,12 +540,7 @@ if generate:
                 st.error("A hosted Streamlit app cannot use localhost. Enter a publicly reachable HTTPS endpoint.")
                 st.stop()
 
-        if visual_mode == "Image Animation" and image_mode == "Upload Image":
-            if scene["uploaded_file"] is None:
-                st.error(f"Scene {number}: Please upload an image.")
-                st.stop()
-
-    if total_ai_clip_estimate and not paid_ai_permission:
+remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
         st.error("Please confirm parent/guardian permission before using the paid Runway API.")
         st.stop()
 
@@ -587,17 +624,31 @@ if generate:
             status.write(f"### Scene {number}: Creating image animation frames...")
             try:
                 final_visual_prompt = scene["prompt"].strip() + ", " + style_prompt
-                if image_mode == "Upload Image":
-                    generate_scene_image(
-                        mode=image_mode,
-                        prompt=final_visual_prompt,
-                        output_path=image_path,
-                        width=width,
-                        height=height,
-                        uploaded_file=scene["uploaded_file"],
-                        local_endpoint=local_endpoint,
-                    )
-                    frame_paths = [image_path]
+                uploaded = scene.get("uploaded_file")
+                use_uploaded_image = False
+                if uploaded is not None:
+                    status.write(f"### Scene {number}: Checking whether your uploaded image fits...")
+                    try:
+                        suitable, image_reason = assess_uploaded_image(
+                            uploaded_file=uploaded,
+                            scene_prompt=scene["prompt"],
+                            narration=scene["narration"],
+                            account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
+                            api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
+                        )
+                        if suitable:
+                            from image_generator import save_uploaded_image
+                            save_uploaded_image(uploaded, image_path)
+                            frame_paths = [image_path]
+                            use_uploaded_image = True
+                            st.success(f"Uploaded image accepted for Scene {number}: {image_reason}")
+                        else:
+                            st.info(f"Uploaded image skipped for Scene {number}: {image_reason}. Generating a better match.")
+                    except Exception as analysis_error:
+                        st.warning(f"Image analysis unavailable; the upload will not be used. Generating a new image instead. {analysis_error}")
+
+                if use_uploaded_image:
+                    pass
                 else:
                     frame_motion = [
                         "establishing wide view, opening composition",
@@ -744,7 +795,7 @@ if generate:
                         create_motion_scene(
                             image_path=still_path, image_paths=[still_path],
                             output_path=segment_path, duration=segment_duration,
-                            width=width, height=height, effect=scene["effect"],
+                            width=width, height=height, effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                         )
 
                     elif source_type == 2:
@@ -1117,9 +1168,7 @@ if generate:
                 + style_prompt
             )
             thumbnail_image_mode = (
-                "Cloudflare Workers AI"
-                if image_mode == "Upload Image"
-                else image_mode
+                image_mode
             )
             generate_scene_image(
                 mode=thumbnail_image_mode,
