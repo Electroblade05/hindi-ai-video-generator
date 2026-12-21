@@ -386,7 +386,7 @@ paid_ai_permission = False
 if ai_scene_count:
     estimated_usd = ai_scene_count * ai_clip_duration * 0.09
     st.warning(
-        f"Estimated Runway usage: about \${estimated_usd:.2f} USD for "
+        f"Estimated Runway usage: about ${estimated_usd:.2f} USD for "
         f"{ai_scene_count} AI-video scene(s), before tax. "
         "This estimate uses Kling 3.0 Standard at $0.09 per generated second. "
         "Actual billing is controlled by the provider."
