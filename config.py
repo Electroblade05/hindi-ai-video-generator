@@ -81,9 +81,8 @@ POLLINATIONS_URL = (
     "https://image.pollinations.ai/prompt/"
 )
 
-DEFAULT_LOCAL_IMAGE_ENDPOINT = (
-    "http://127.0.0.1:7860"
-)
+# Hosted Streamlit cannot reach a user's localhost.
+DEFAULT_LOCAL_IMAGE_ENDPOINT = ""
 
 
 # ============================================================
