@@ -65,6 +65,9 @@ MALE_HINDI_VOICE = (
     "hi-IN-MadhurNeural"
 )
 
+FEMALE_ENGLISH_VOICE = "en-US-AriaNeural"
+MALE_ENGLISH_VOICE = "en-US-GuyNeural"
+
 DEFAULT_HINDI_VOICE = (
     FEMALE_HINDI_VOICE
 )
