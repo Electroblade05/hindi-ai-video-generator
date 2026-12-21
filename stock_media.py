@@ -8,6 +8,7 @@ NASA_SEARCH_API = "https://images-api.nasa.gov/search"
 WIKIMEDIA_API = "https://commons.wikimedia.org/w/api.php"
 UNSPLASH_API = "https://api.unsplash.com/search/photos"
 PEXELS_API = "https://api.pexels.com/v1/search"
+PEXELS_VIDEO_API = "https://api.pexels.com/videos/search"
 
 
 def _clean_query(query):
@@ -250,6 +251,157 @@ def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=Non
             errors.append(f"{name}: {exc}")
     if errors:
         raise RuntimeError("All available stock image searches failed. " + " | ".join(errors))
+    return None
+
+
+
+def search_nasa_video(query, exclude_ids=None):
+    """Search NASA's public API for downloadable video assets."""
+    clean = _clean_query(query)
+    try:
+        response = requests.get(
+            NASA_SEARCH_API,
+            params={"q": clean, "media_type": "video", "page_size": 30},
+            timeout=45,
+        )
+        response.raise_for_status()
+        items = response.json().get("collection", {}).get("items", [])
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"NASA video search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for item in items:
+        data = (item.get("data") or [{}])[0]
+        nasa_id = str(data.get("nasa_id", ""))
+        if not nasa_id or nasa_id in excluded:
+            continue
+        try:
+            assets = requests.get(
+                f"https://images-api.nasa.gov/asset/{quote(nasa_id)}", timeout=30
+            )
+            assets.raise_for_status()
+            links = assets.json()
+        except (requests.RequestException, ValueError):
+            continue
+        urls = [u for u in links if isinstance(u, str)
+                and u.lower().split("?")[0].endswith((".mp4", ".mov", ".m4v"))]
+        if not urls:
+            continue
+        url = next((u for u in urls if "~orig" in u.lower()), urls[0])
+        title = data.get("title", "NASA video")
+        return {
+            "url": url, "page_url": f"https://images.nasa.gov/details/{quote(nasa_id)}",
+            "creator": data.get("photographer") or data.get("center") or "NASA",
+            "id": nasa_id, "tags": title, "media_type": "video", "provider": "NASA",
+            "attribution": f"Video: {title} — NASA ({data.get('center', 'NASA')})",
+        }
+    return None
+
+
+def search_wikimedia_video(query, exclude_ids=None):
+    """Search Commons for video files and retain each file's licence metadata."""
+    clean = _clean_query(query)
+    params = {
+        "action": "query", "format": "json", "generator": "search",
+        "gsrsearch": f"filetype:video {clean}", "gsrnamespace": 6,
+        "gsrlimit": 30, "prop": "imageinfo", "iiprop": "url|extmetadata",
+    }
+    headers = {"User-Agent": "NovaTrailVideoGenerator/1.0 (educational video app)"}
+    try:
+        response = requests.get(WIKIMEDIA_API, params=params, headers=headers, timeout=45)
+        response.raise_for_status()
+        pages = response.json().get("query", {}).get("pages", {})
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Wikimedia video search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for page in pages.values():
+        page_id = str(page.get("pageid", ""))
+        if not page_id or page_id in excluded:
+            continue
+        info = (page.get("imageinfo") or [{}])[0]
+        url = info.get("url")
+        if not url or not url.lower().split("?")[0].endswith((".webm", ".ogv", ".ogg", ".mp4")):
+            continue
+        meta = info.get("extmetadata") or {}
+        def meta_value(key, fallback=""):
+            return (meta.get(key) or {}).get("value", fallback)
+        artist = meta_value("Artist", "Wikimedia Commons contributor")
+        licence = meta_value("LicenseShortName", "See file page")
+        licence_url = meta_value("LicenseUrl", "")
+        title = page.get("title", "Wikimedia Commons video")
+        return {
+            "url": url, "page_url": "https://commons.wikimedia.org/?curid=" + page_id,
+            "creator": artist, "id": page_id, "tags": title,
+            "media_type": "video", "provider": "Wikimedia Commons",
+            "licence": licence, "licence_url": licence_url,
+            "attribution": f"{title} — {artist}; licence: {licence}",
+        }
+    return None
+
+
+def search_pexels_video(query, api_key, exclude_ids=None):
+    """Search Pexels video clips; requires a Pexels API key."""
+    if not api_key:
+        return None
+    try:
+        response = requests.get(
+            PEXELS_VIDEO_API,
+            params={"query": _clean_query(query), "per_page": 30,
+                    "orientation": "portrait"},
+            headers={"Authorization": api_key.strip()},
+            timeout=45,
+        )
+        response.raise_for_status()
+        videos = response.json().get("videos", [])
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"Pexels video search failed: {exc}") from exc
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for video in videos:
+        video_id = str(video.get("id", ""))
+        if not video_id or video_id in excluded:
+            continue
+        files = [f for f in video.get("video_files", [])
+                 if f.get("link") and f.get("file_type", "").startswith("video/")]
+        if not files:
+            continue
+        # Prefer a moderate-resolution MP4 for predictable FFmpeg compatibility.
+        mp4 = [f for f in files if f.get("file_type") == "video/mp4"]
+        candidates = mp4 or files
+        selected = min(
+            candidates,
+            key=lambda f: abs((f.get("width") or 1080) - 1080)
+        )
+        photographer = video.get("user", {}).get("name", "Pexels contributor")
+        return {
+            "url": selected["link"],
+            "page_url": video.get("url", "https://www.pexels.com/videos/"),
+            "creator": photographer, "id": video_id,
+            "tags": video.get("url", "Pexels video"),
+            "media_type": "video", "provider": "Pexels",
+            "attribution": f"Video by {photographer} on Pexels",
+        }
+    return None
+
+
+def search_all_stock_videos(query, pixabay_api_key=None, pexels_api_key=None,
+                            exclude_ids=None):
+    """Try configured stock-video providers and return the first unused clip."""
+    providers = [
+        ("Pixabay", lambda: search_pixabay(query, pixabay_api_key, "video", exclude_ids)
+         if pixabay_api_key else None),
+        ("Pexels", lambda: search_pexels_video(query, pexels_api_key, exclude_ids)),
+        ("NASA", lambda: search_nasa_video(query, exclude_ids)),
+        ("Wikimedia Commons", lambda: search_wikimedia_video(query, exclude_ids)),
+    ]
+    errors = []
+    for name, search in providers:
+        try:
+            asset = search()
+            if asset:
+                return asset
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+    if errors:
+        raise RuntimeError("Stock video search failed. " + " | ".join(errors))
     return None
 
 
