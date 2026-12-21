@@ -219,17 +219,17 @@ def burn_captions(
     # Compact subtitle styling for vertical videos.
     style = (
         "FontName=Noto Sans Devanagari,"
-        "FontSize=15,"
+        "FontSize=44,"
         "Bold=1,"
         "PrimaryColour=&H00FFFFFF,"
         "OutlineColour=&H00000000,"
         "BorderStyle=1,"
-        "Outline=2,"
-        "Shadow=0.5,"
+        "Outline=3,"
+        "Shadow=1.2,"
         "Alignment=2,"
-        "MarginL=55,"
-        "MarginR=55,"
-        "MarginV=95,"
+        "MarginL=80,"
+        "MarginR=80,"
+        "MarginV=150,"
         "WrapStyle=2"
     )
 
