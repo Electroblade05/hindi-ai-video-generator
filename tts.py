@@ -14,6 +14,7 @@ async def _generate_voice(
     voice,
     rate="+0%",
     volume="+0%",
+    pitch="+0Hz",
 ):
 
     communicate = edge_tts.Communicate(
@@ -21,6 +22,7 @@ async def _generate_voice(
         voice=voice,
         rate=rate,
         volume=volume,
+        pitch=pitch,
     )
 
     await communicate.save(
@@ -37,6 +39,7 @@ def generate_voice(
     output_path,
     voice,
     rate="+0%",
+    pitch="+0Hz",
 ):
 
     if not text or not text.strip():
@@ -64,6 +67,7 @@ def generate_voice(
                 output_path=output_path,
                 voice=voice,
                 rate=rate,
+                pitch=pitch,
             )
         )
 
