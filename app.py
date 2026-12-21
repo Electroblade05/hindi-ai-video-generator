@@ -34,6 +34,8 @@ from renderer import (
     mux_audio,
     burn_captions,
     loop_video_to_duration,
+    create_thumbnail_from_video,
+    create_thumbnail_from_image,
 )
 
 from runway_video import generate_runway_video
@@ -238,6 +240,24 @@ voice_pitch = st.sidebar.selectbox(
 caption_enabled = st.sidebar.checkbox(
     "Enable captions",
     value=True,
+)
+
+
+# ============================================================
+# THUMBNAIL SETTINGS
+# ============================================================
+
+thumbnail_mode = st.sidebar.selectbox(
+    "Thumbnail",
+    ["Automatic frame", "AI-generated design", "Both"],
+    help="Create a PNG thumbnail from the finished video, generate a custom AI design, or create both.",
+)
+
+thumbnail_title = st.sidebar.text_input(
+    "Thumbnail title (optional)",
+    value="",
+    max_chars=70,
+    help="Short titles work best. Leave blank for a clean image without text.",
 )
 
 
@@ -960,6 +980,88 @@ if generate:
     st.video(
         video_bytes
     )
+
+    # ========================================================
+    # THUMBNAIL EXPORT
+    # ========================================================
+
+    st.subheader("🖼️ Video Thumbnail")
+    thumbnail_outputs = []
+
+    if thumbnail_mode in ("Automatic frame", "Both"):
+        automatic_thumbnail = os.path.join(FINAL_DIR, "thumbnail_automatic.png")
+        try:
+            create_thumbnail_from_video(
+                video_path=final_video,
+                output_path=automatic_thumbnail,
+                width=width,
+                height=height,
+                title=thumbnail_title,
+            )
+            thumbnail_outputs.append(("Automatic thumbnail", automatic_thumbnail))
+        except Exception as error:
+            st.warning(f"Automatic thumbnail could not be created: {error}")
+
+    if thumbnail_mode in ("AI-generated design", "Both"):
+        ai_thumbnail_source = os.path.join(FINAL_DIR, "thumbnail_ai_source.png")
+        ai_thumbnail = os.path.join(FINAL_DIR, "thumbnail_ai.png")
+        try:
+            thumbnail_prompt = (
+                (scenes[0]["prompt"].strip() or "A visually striking science explainer")
+                + ", professional YouTube thumbnail composition, "
+                + "one clear central subject, dramatic lighting, strong contrast, "
+                + "clean uncluttered background, vivid but balanced colors, "
+                + "important subject details away from the edges, no text, no letters, no watermark. "
+                + style_prompt
+            )
+            thumbnail_image_mode = (
+                "Cloudflare Workers AI"
+                if image_mode == "Upload Image"
+                else image_mode
+            )
+            generate_scene_image(
+                mode=thumbnail_image_mode,
+                prompt=thumbnail_prompt,
+                output_path=ai_thumbnail_source,
+                width=width,
+                height=height,
+                uploaded_file=None,
+                local_endpoint=local_endpoint,
+            )
+            create_thumbnail_from_image(
+                image_path=ai_thumbnail_source,
+                output_path=ai_thumbnail,
+                width=width,
+                height=height,
+                title=thumbnail_title,
+            )
+            thumbnail_outputs.append(("AI-generated thumbnail", ai_thumbnail))
+        except Exception as error:
+            st.warning(
+                "AI thumbnail generation failed. The video is still ready. "
+                "Check the selected image provider and its credentials. "
+                + str(error)
+            )
+
+    for thumbnail_label, thumbnail_path in thumbnail_outputs:
+        st.markdown(f"**{thumbnail_label}**")
+        with open(thumbnail_path, "rb") as thumbnail_file:
+            thumbnail_bytes = thumbnail_file.read()
+        st.image(thumbnail_bytes, use_container_width=True)
+        st.download_button(
+            label=f"⬇️ Download {thumbnail_label} (PNG)",
+            data=thumbnail_bytes,
+            file_name=os.path.basename(thumbnail_path),
+            mime="image/png",
+            key=f"download_{os.path.basename(thumbnail_path)}",
+            use_container_width=True,
+        )
+
+    if not thumbnail_outputs:
+        st.info(
+            "No thumbnail was exported. Choose Automatic frame, or check your "
+            "AI image provider settings and generate again."
+        )
 
     if stock_attributions:
         st.subheader("Stock media attribution")
