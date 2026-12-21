@@ -81,11 +81,12 @@ st.markdown(
     """
 Create videos using Hinglish or English narration and your choice of visual style.
 
+Choose between real AI-generated video, your current image-animation workflow, licensed stock media, or a hybrid scene-by-scene workflow.
+
 The app creates:
 
 🎙️ Selected-language voice  
-🖼️ Generated or uploaded scene images  
-🎥 Cinematic or illustrated 2D scene motion  
+🎥 AI video, animated images, or stock footage  
 💬 Captions  
 🎬 Final MP4
 """
@@ -144,6 +145,41 @@ else:
 
 
 # ============================================================
+# VIDEO PRODUCTION MODE
+# ============================================================
+
+production_mode = st.sidebar.selectbox(
+    "Video Production Mode",
+    [
+        "Image Animation (Current project)",
+        "Real AI Video (Runway API)",
+        "Stock Media (Pixabay)",
+        "Hybrid (choose per scene)",
+    ],
+    help="Choose one visual workflow for the whole video, or choose a different source for each scene in Hybrid mode.",
+)
+
+runway_api_key = get_app_secret("RUNWAYML_API_SECRET")
+pixabay_api_key = get_app_secret("PIXABAY_API_KEY")
+
+ai_clip_duration = st.sidebar.selectbox(
+    "AI video clip length",
+    [5, 10, 15],
+    index=0,
+    help="Each AI-video scene is generated as a real moving clip, then fitted to the narration length.",
+)
+
+if production_mode == "Real AI Video (Runway API)":
+    st.sidebar.warning(
+        "Runway is a paid API. A parent/guardian should manage paid access and the API key. "
+        "The app will show an estimate and require confirmation before generating."
+    )
+elif production_mode == "Stock Media (Pixabay)":
+    st.sidebar.info("Pixabay mode needs PIXABAY_API_KEY in Streamlit secrets.")
+elif production_mode == "Hybrid (choose per scene)":
+    st.sidebar.info("Choose Image Animation, AI Video, or Pixabay Stock Media separately for each scene.")
+
+
 # VIDEO VISUAL STYLE
 # ============================================================
 
@@ -350,10 +386,10 @@ paid_ai_permission = False
 if ai_scene_count:
     estimated_usd = ai_scene_count * ai_clip_duration * 0.09
     st.warning(
-        f"Runway estimate: about ${estimated_usd:.2f} USD for "
-        f"{ai_scene_count} AI-video scene(s), before any applicable tax. "
+        f"Estimated Runway usage: about \${estimated_usd:.2f} USD for "
+        f"{ai_scene_count} AI-video scene(s), before tax. "
         "This estimate uses Kling 3.0 Standard at $0.09 per generated second. "
-        "A parent/guardian should manage paid API access."
+        "Actual billing is controlled by the provider."
     )
     paid_ai_permission = st.checkbox(
         "I have parent/guardian permission to use paid Runway video generation.",
@@ -361,9 +397,12 @@ if ai_scene_count:
     )
 
 if stock_scene_count:
-    st.caption("Pixabay stock mode needs PIXABAY_API_KEY in Streamlit secrets. Pixabay attribution will be shown with the finished video.")
+    st.caption(
+        "Pixabay stock mode needs PIXABAY_API_KEY in Streamlit secrets. "
+        "Contributor/source attribution will be shown with the finished video."
+    )
 
-# ============================================================
+
 # GENERATE BUTTON
 # ============================================================
 
@@ -401,11 +440,7 @@ if generate:
 
         visual_mode = scene["visual_mode"]
 
-        if visual_mode != "Image Animation" and not prompt:
-            st.error(f"Scene {number}: Visual prompt is empty.")
-            st.stop()
-
-        if visual_mode == "Image Animation" and image_mode != "Upload Image" and not prompt:
+        if not prompt and not (visual_mode == "Image Animation" and image_mode == "Upload Image"):
             st.error(f"Scene {number}: Visual prompt is empty.")
             st.stop()
 
@@ -426,13 +461,8 @@ if generate:
                 st.stop()
 
         if visual_mode == "Image Animation" and image_mode == "Upload Image":
-
             if scene["uploaded_file"] is None:
-
-                st.error(
-                    f"Scene {number}: Please upload an image."
-                )
-
+                st.error(f"Scene {number}: Please upload an image.")
                 st.stop()
 
     if ai_scene_count and not paid_ai_permission:
@@ -516,64 +546,53 @@ if generate:
         # ====================================================
 
         if scene["visual_mode"] == "Image Animation":
-            status.write(
-                f"### Scene {number}: Creating image animation frames..."
-            )
-
+            status.write(f"### Scene {number}: Creating image animation frames...")
             try:
                 final_visual_prompt = scene["prompt"].strip() + ", " + style_prompt
-            if image_mode == "Upload Image":
-                generate_scene_image(
-                    mode=image_mode,
-                    prompt=final_visual_prompt,
-                    output_path=image_path,
-                    width=width,
-                    height=height,
-                    uploaded_file=scene["uploaded_file"],
-                    local_endpoint=local_endpoint,
-                )
-                frame_paths = [image_path]
-            else:
-                frame_motion = [
-                    "establishing wide view, opening composition",
-                    "camera moves slightly closer, subject remains identical",
-                    "subject shifts subtly to the right, same environment",
-                    "new intermediate pose, preserve character and object design",
-                    "camera gently moves around the same subject",
-                    "subject continues the same action, consistent lighting",
-                    "settling final composition, same scene and visual identity",
-                ]
-                for frame_index, frame_path in enumerate(frame_paths):
-                    status.write(f"### Scene {number}: Generating animation keyframe {frame_index + 1}/7...")
-                    frame_prompt = (
-                        final_visual_prompt
-                        + ". Sequential animation keyframe " + str(frame_index + 1) + " of 7. "
-                        + "Maintain the same main subject, silhouette, colors, art style, scale, "
-                        + "lighting and background continuity. "
-                        + frame_motion[frame_index]
-                        + ". Change only pose, camera framing or small action details."
-                    )
+                if image_mode == "Upload Image":
                     generate_scene_image(
                         mode=image_mode,
-                        prompt=frame_prompt,
-                        output_path=frame_path,
+                        prompt=final_visual_prompt,
+                        output_path=image_path,
                         width=width,
                         height=height,
-                        uploaded_file=None,
+                        uploaded_file=scene["uploaded_file"],
                         local_endpoint=local_endpoint,
                     )
-                from PIL import Image
-                Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
-
-        except Exception as error:
-
-            st.error(
-                f"Scene {number} image generation failed:\n"
-                + str(error)
-            )
-
-            st.stop()
-
+                    frame_paths = [image_path]
+                else:
+                    frame_motion = [
+                        "establishing wide view, opening composition",
+                        "camera moves slightly closer, subject remains identical",
+                        "subject shifts subtly to the right, same environment",
+                        "new intermediate pose, preserve character and object design",
+                        "camera gently moves around the same subject",
+                        "subject continues the same action, consistent lighting",
+                        "settling final composition, same scene and visual identity",
+                    ]
+                    for frame_index, frame_path in enumerate(frame_paths):
+                        status.write(
+                            f"### Scene {number}: Generating animation keyframe {frame_index + 1}/7..."
+                        )
+                        frame_prompt = (
+                            final_visual_prompt
+                            + ". Sequential animation keyframe " + str(frame_index + 1) + " of 7. "
+                            + "Maintain the same main subject, silhouette, colors, art style, scale, "
+                            + "lighting and background continuity. "
+                            + frame_motion[frame_index]
+                            + ". Change only pose, camera framing or small action details."
+                        )
+                        generate_scene_image(
+                            mode=image_mode,
+                            prompt=frame_prompt,
+                            output_path=frame_path,
+                            width=width,
+                            height=height,
+                            uploaded_file=None,
+                            local_endpoint=local_endpoint,
+                        )
+                    from PIL import Image
+                    Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
             except Exception as error:
                 st.error(
                     f"Scene {number} image generation failed:\n"
@@ -587,7 +606,6 @@ if generate:
                 width="stretch",
             )
 
-        # ====================================================
         # TTS
         # ====================================================
 
@@ -683,7 +701,7 @@ if generate:
                     )
                     stock_attributions.append(asset)
                 else:
-                    status.write(f"### Scene {number}: No stock video found; searching for a stock image...")
+                    status.write(f"### Scene {number}: No stock video found; searching stock images...")
                     asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "image")
                     if not asset:
                         raise RuntimeError("Pixabay returned no matching video or image for this scene.")
@@ -721,7 +739,6 @@ if generate:
 
         scene_videos.append(scene_video)
 
-        # ====================================================
         # CAPTIONS
         # ====================================================
 
