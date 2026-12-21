@@ -4,6 +4,8 @@ import streamlit as st
 from config import (
     FEMALE_HINDI_VOICE,
     MALE_HINDI_VOICE,
+    FEMALE_ENGLISH_VOICE,
+    MALE_ENGLISH_VOICE,
     DEFAULT_LOCAL_IMAGE_ENDPOINT,
     OUTPUT_DIR,
     IMAGES_DIR,
@@ -13,7 +15,7 @@ from config import (
     FINAL_DIR,
 )
 
-from tts import generate_hinglish_voice
+from tts import generate_voice
 
 from image_generator import generate_scene_image
 
@@ -59,23 +61,21 @@ st.title("🎬 Hinglish AI Video Generator")
 
 st.markdown(
     """
-Create videos using:
-
-**Hinglish narration + visual prompts**
+Create videos using Hinglish or English narration and your choice of visual style.
 
 The app creates:
 
-🎙️ Hinglish voice  
-🖼️ Scene images  
-🎥 Cinematic motion  
+🎙️ Selected-language voice  
+🖼️ Generated or uploaded scene images  
+🎥 Cinematic or illustrated 2D scene motion  
 💬 Captions  
 🎬 Final MP4
 """
 )
 
 st.info(
-    "Your narration is sent directly to the TTS engine. "
-    "The app does not translate your Hinglish narration."
+    "Enter narration in the language you select. "
+    "The app does not automatically translate text between languages."
 )
 
 
@@ -108,22 +108,47 @@ else:
 
 
 # ============================================================
-# VOICE
+# LANGUAGE AND VOICE
 # ============================================================
 
-voice_option = st.sidebar.selectbox(
-    "Voice",
-    [
-        "Female Hindi",
-        "Male Hindi",
-    ],
+language = st.sidebar.selectbox("Narration Language", ["Hinglish", "English"])
+
+if language == "Hinglish":
+    voice_option = st.sidebar.selectbox("Voice", ["Female (Hindi)", "Male (Hindi)"])
+    selected_voice = FEMALE_HINDI_VOICE if voice_option == "Female (Hindi)" else MALE_HINDI_VOICE
+    narration_label = "Hinglish Narration"
+    narration_placeholder = "Socho agar Earth ke paas ek nahi, balki two moons hote. The night sky would look different."
+else:
+    voice_option = st.sidebar.selectbox("Voice", ["Female (English)", "Male (English)"])
+    selected_voice = FEMALE_ENGLISH_VOICE if voice_option == "Female (English)" else MALE_ENGLISH_VOICE
+    narration_label = "English Narration"
+    narration_placeholder = "Imagine Earth had not one moon, but two. The night sky would look completely different."
+
+
+# ============================================================
+# VIDEO VISUAL STYLE
+# ============================================================
+
+video_style = st.sidebar.selectbox(
+    "Video Style",
+    ["Cinematic", "2D Animated Explainer"],
+    help="2D mode creates illustrated scenes with motion effects, not frame-by-frame character animation.",
 )
 
-
-if voice_option == "Female Hindi":
-    selected_voice = FEMALE_HINDI_VOICE
+if video_style == "2D Animated Explainer":
+    style_prompt = (
+        "polished 2D animated science explainer illustration, "
+        "clean hand-drawn cartoon artwork, bold readable shapes, "
+        "layered illustrated background, cohesive color palette, "
+        "consistent visual design, educational animation aesthetic, "
+        "no text, no labels, no watermark"
+    )
 else:
-    selected_voice = MALE_HINDI_VOICE
+    style_prompt = (
+        "cinematic realistic science documentary frame, "
+        "dramatic natural lighting, detailed textures, "
+        "professional film composition, no text, no watermark"
+    )
 
 
 # ============================================================
@@ -232,14 +257,10 @@ for i in range(int(scene_count)):
     with col2:
 
         narration = st.text_area(
-            "Hinglish Narration",
+            narration_label,
             key=f"narration_{i}",
             height=160,
-            placeholder=(
-                "Socho agar Earth ke paas ek nahi, "
-                "balki two moons hote. "
-                "Raat ka sky completely different dikhta."
-            ),
+            placeholder=narration_placeholder,
         )
 
     effect = st.selectbox(
@@ -309,7 +330,7 @@ if generate:
         if not narration:
 
             st.error(
-                f"Scene {number}: Hinglish narration is empty."
+                f"Scene {number}: {language} narration is empty."
             )
 
             st.stop()
@@ -409,9 +430,10 @@ if generate:
 
         try:
 
+            final_visual_prompt = scene["prompt"].strip() + ", " + style_prompt
             generate_scene_image(
                 mode=image_mode,
-                prompt=scene["prompt"],
+                prompt=final_visual_prompt,
                 output_path=image_path,
                 width=width,
                 height=height,
@@ -439,12 +461,12 @@ if generate:
         # ====================================================
 
         status.write(
-            f"### Scene {number}: Creating Hinglish voice..."
+            f"### Scene {number}: Creating {language} narration..."
         )
 
         try:
 
-            generate_hinglish_voice(
+            generate_voice(
                 text=scene["narration"],
                 output_path=audio_path,
                 voice=selected_voice,
@@ -454,7 +476,7 @@ if generate:
         except Exception as error:
 
             st.error(
-                f"Scene {number} Hinglish TTS failed:\n"
+                f"Scene {number} {language} TTS failed:\n"
                 + str(error)
             )
 
@@ -617,7 +639,7 @@ if generate:
     # ========================================================
 
     status.write(
-        "### 🔊 Adding Hinglish narration..."
+        f"### 🔊 Adding {language} narration..."
     )
 
     video_with_audio = os.path.join(
@@ -751,5 +773,5 @@ if generate:
     )
 
     st.success(
-        "Your Hinglish video is ready."
+        f"Your {language} video is ready ({video_style})."
 )
