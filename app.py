@@ -471,19 +471,20 @@ if generate:
                 account_id=cloudflare_account_id,
                 api_token=cloudflare_api_token,
             )
+            uploaded_scene_files = [scene.get("uploaded_file") for scene in scenes]
             scenes = [
                 {
                     "prompt": item["prompt"],
                     "narration": item["narration"],
                     "effect": "auto",
-                    "uploaded_file": None,
+                    "uploaded_file": uploaded_scene_files[scene_index] if scene_index < len(uploaded_scene_files) else None,
                     "visual_mode": "Hybrid (Automatic Mix)" if production_mode == "Hybrid (Automatic Mix)" else (
                         "AI Video (Runway)" if production_mode == "Real AI Video (Runway API)" else (
                             "Stock Media (Pixabay)" if production_mode == "Stock Media (Pixabay)" else "Image Animation"
                         )
                     ),
                 }
-                for item in planned_scenes
+                for scene_index, item in enumerate(planned_scenes)
             ]
             st.success(f"Source analysed. Created {len(scenes)} original scenes from video ID {source_video_id}.")
             for scene_index, planned in enumerate(scenes, start=1):
