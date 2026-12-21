@@ -6,7 +6,7 @@ IMAGE_API = "https://pixabay.com/api/"
 VIDEO_API = "https://pixabay.com/api/videos/"
 
 
-def search_pixabay(query, api_key, media_type="video"):
+def search_pixabay(query, api_key, media_type="video", exclude_ids=None):
     """Search Pixabay's API for one scene's stock video or image."""
     if not api_key:
         raise ValueError("Pixabay API key is missing. Add PIXABAY_API_KEY to Streamlit secrets.")
@@ -19,7 +19,7 @@ def search_pixabay(query, api_key, media_type="video"):
         "key": api_key,
         "q": clean_query,
         "safesearch": "true",
-        "per_page": 8,
+        "per_page": 20,
         "order": "popular",
     }
     if media_type == "image":
@@ -36,7 +36,11 @@ def search_pixabay(query, api_key, media_type="video"):
     hits = data.get("hits") or []
     if not hits:
         return None
-    hit = hits[0]
+    excluded = {str(item) for item in (exclude_ids or [])}
+    # Pick the first result not already used elsewhere in this video.
+    hit = next((item for item in hits if str(item.get("id")) not in excluded), None)
+    if hit is None:
+        return None
 
     if media_type == "video":
         variants = hit.get("videos") or {}
