@@ -82,6 +82,20 @@ st.set_page_config(
     layout="wide",
 )
 
+# ============================================================
+# WORKFLOW SELECTOR
+# ============================================================
+
+workflow_mode = st.sidebar.radio(
+    "NovaTrail workflow",
+    ["AI Video Creator", "Clip Editor"],
+    help="Create original videos for many topics, or cut footage you own or are licensed to edit."
+)
+if workflow_mode == "Clip Editor":
+    from clip_editor import render_clip_editor
+    render_clip_editor()
+    st.stop()
+
 
 # ============================================================
 # HEADER
@@ -154,6 +168,30 @@ else:
     selected_voice = FEMALE_ENGLISH_VOICE if voice_option == "Female (English)" else MALE_ENGLISH_VOICE
     narration_label = "English Narration"
     narration_placeholder = "Imagine Earth had not one moon, but two. The night sky would look completely different."
+
+
+content_category = st.sidebar.selectbox(
+    "Content category",
+    [
+        "General / Any topic", "Science & Space", "Gaming Facts & Esports",
+        "Technology & AI", "History", "Geography", "Mystery & Interesting Facts",
+        "Education & Study", "Sports", "Entertainment & Pop Culture", "Lifestyle & How-to",
+    ],
+    help="Choose a niche to guide the visual direction. You can still cover any subject in your narration."
+)
+category_guidance = {
+    "General / Any topic": "Adapt visuals to the exact subject and audience; do not force a science-documentary look.",
+    "Science & Space": "Accurate scientific visualisation, astronomy, experiments, real-world scale and clear educational diagrams.",
+    "Gaming Facts & Esports": "Game-world footage and visuals, gameplay moments, maps, esports arenas and gaming culture; do not invent game mechanics or show fake gameplay as real.",
+    "Technology & AI": "Modern devices, computing hardware, robotics, software interfaces and credible technology environments.",
+    "History": "Period-appropriate environments, clothing, objects and architecture; avoid anachronisms.",
+    "Geography": "Accurate landscapes, maps, terrain, cities and environmental context.",
+    "Mystery & Interesting Facts": "Curiosity-driven visual storytelling, intriguing but factual imagery; avoid presenting speculation as fact.",
+    "Education & Study": "Clear classroom visuals, readable conceptual diagrams and practical examples.",
+    "Sports": "Authentic sporting environments, equipment, tactics and athletic action; avoid fabricated statistics.",
+    "Entertainment & Pop Culture": "Subject-appropriate cinematic visuals and cultural context; avoid implying fabricated events are real.",
+    "Lifestyle & How-to": "Clear step-by-step visuals, tools and everyday settings appropriate to the topic.",
+}
 
 
 # ============================================================
@@ -568,6 +606,15 @@ if generate:
         except Exception as error:
             st.error(f"Scene setup failed: {error}")
             st.stop()
+
+    # Apply the selected niche context to every scene, whether generated
+    # from manual narration or an accessible YouTube transcript.
+    for scene in scenes:
+        scene["prompt"] = (
+            scene["prompt"].strip()
+            + ". Content category: " + content_category + ". Visual direction: "
+            + category_guidance[content_category]
+        )
 
     # ========================================================
     # AI IMAGE-TO-SCENE MATCHING
