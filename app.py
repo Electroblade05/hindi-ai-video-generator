@@ -407,6 +407,18 @@ for prompt_index in range(int(scene_count)):
 
 scenes = []
 
+st.subheader("🖼️ Upload Images for Automatic Scene Matching")
+uploaded_scene_images = st.file_uploader(
+    "Upload multiple images",
+    type=["png", "jpg", "jpeg", "webp"],
+    accept_multiple_files=True,
+    help="Upload up to 30 images. The AI checks each image against your scene prompts and narration. Images that do not fit are skipped; AI-generated visuals are used instead.",
+)
+if len(uploaded_scene_images) > 30:
+    st.warning("Only the first 30 uploaded images will be considered.")
+    uploaded_scene_images = uploaded_scene_images[:30]
+if uploaded_scene_images:
+    st.caption(f"{len(uploaded_scene_images)} image(s) ready for AI scene matching.")
 
 # ============================================================
 # API VALIDATION AND COST NOTICE
@@ -522,6 +534,72 @@ if generate:
         except Exception as error:
             st.error(f"Scene setup failed: {error}")
             st.stop()
+
+    # ========================================================
+    # AI IMAGE-TO-SCENE MATCHING
+    # ========================================================
+
+    available_uploads = list(uploaded_scene_images or [])
+    if available_uploads:
+        st.subheader("🤖 AI image suitability review")
+        matching_status = st.empty()
+        for scene_index, scene in enumerate(scenes):
+            if not available_uploads:
+                scene["uploaded_file"] = None
+                scene["uploaded_image_approved"] = False
+                continue
+
+            matching_status.write(
+                f"Checking uploaded images for Scene {scene_index + 1}/{len(scenes)}..."
+            )
+            selected_upload = None
+            selected_reason = ""
+            rejected_reasons = []
+
+            for candidate in list(available_uploads):
+                try:
+                    suitable, reason = assess_uploaded_image(
+                        uploaded_file=candidate,
+                        scene_prompt=scene["prompt"],
+                        narration=scene["narration"],
+                        account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
+                        api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
+                    )
+                    if suitable:
+                        selected_upload = candidate
+                        selected_reason = reason
+                        available_uploads.remove(candidate)
+                        break
+                    rejected_reasons.append(reason)
+                except Exception as analysis_error:
+                    st.warning(
+                        f"Could not analyse {candidate.name}: {analysis_error}"
+                    )
+
+            if selected_upload is not None:
+                scene["uploaded_file"] = selected_upload
+                scene["uploaded_image_approved"] = True
+                st.success(
+                    f"Scene {scene_index + 1}: {selected_upload.name} — accepted. {selected_reason}"
+                )
+            else:
+                scene["uploaded_file"] = None
+                scene["uploaded_image_approved"] = False
+                if rejected_reasons:
+                    st.info(
+                        f"Scene {scene_index + 1}: No uploaded image was suitable. "
+                        "The app will generate a scene-specific image."
+                    )
+                else:
+                    st.info(
+                        f"Scene {scene_index + 1}: No image could be approved. "
+                        "The app will generate a scene-specific image."
+                    )
+        matching_status.empty()
+    else:
+        for scene in scenes:
+            scene["uploaded_file"] = None
+            scene["uploaded_image_approved"] = False
 
     # ========================================================
     # VALIDATION
@@ -685,26 +763,11 @@ if generate:
                 final_visual_prompt = scene["prompt"].strip() + ", " + style_prompt
                 uploaded = scene.get("uploaded_file")
                 use_uploaded_image = False
-                if uploaded is not None:
-                    status.write(f"### Scene {number}: Checking whether your uploaded image fits...")
-                    try:
-                        suitable, image_reason = assess_uploaded_image(
-                            uploaded_file=uploaded,
-                            scene_prompt=scene["prompt"],
-                            narration=scene["narration"],
-                            account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
-                            api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
-                        )
-                        if suitable:
-                            from image_generator import save_uploaded_image
-                            save_uploaded_image(uploaded, image_path)
-                            frame_paths = [image_path]
-                            use_uploaded_image = True
-                            st.success(f"Uploaded image accepted for Scene {number}: {image_reason}")
-                        else:
-                            st.info(f"Uploaded image skipped for Scene {number}: {image_reason}. Generating a better match.")
-                    except Exception as analysis_error:
-                        st.warning(f"Image analysis unavailable; the upload will not be used. Generating a new image instead. {analysis_error}")
+                if uploaded is not None and scene.get("uploaded_image_approved", False):
+                    from image_generator import save_uploaded_image
+                    save_uploaded_image(uploaded, image_path)
+                    frame_paths = [image_path]
+                    use_uploaded_image = True
 
                 if use_uploaded_image:
                     pass
@@ -767,27 +830,15 @@ if generate:
         try:
             if visual_mode == "Hybrid (Automatic Mix)":
                 # Check an optional upload once. It is never used unless vision analysis approves it.
-                uploaded_image_approved = False
+                uploaded_image_approved = bool(
+                    scene.get("uploaded_file") is not None
+                    and scene.get("uploaded_image_approved", False)
+                )
                 uploaded = scene.get("uploaded_file")
-                if uploaded is not None:
-                    status.write(f"### Scene {number}: Analysing uploaded image suitability...")
-                    try:
-                        suitable, image_reason = assess_uploaded_image(
-                            uploaded_file=uploaded,
-                            scene_prompt=scene["prompt"],
-                            narration=scene["narration"],
-                            account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
-                            api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
-                        )
-                        if suitable:
-                            from image_generator import save_uploaded_image
-                            save_uploaded_image(uploaded, image_path)
-                            uploaded_image_approved = True
-                            st.success(f"Uploaded image approved for Scene {number}: {image_reason}")
-                        else:
-                            st.info(f"Uploaded image rejected for Scene {number}: {image_reason}. It will not be used.")
-                    except Exception as analysis_error:
-                        st.warning(f"Image analysis failed; the uploaded image will be skipped. {analysis_error}")
+                if uploaded_image_approved:
+                    from image_generator import save_uploaded_image
+                    save_uploaded_image(uploaded, image_path)
+                    st.success(f"Using AI-approved uploaded image for Scene {number}: {uploaded.name}")
 
                 # Automatically mix four visual sources within each narration scene.
                 # The sequence repeats for longer scenes; no per-scene choice is required.
