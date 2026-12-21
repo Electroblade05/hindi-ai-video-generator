@@ -526,7 +526,7 @@ if generate:
 
     # Generate the entire script in one Edge TTS request, producing one
     # continuous audio file instead of separate MP3 files per scene.
-    full_narration = "\\n\\n".join(
+    full_narration = "\n\n".join(
         str(scene["narration"]).strip()
         for scene in scenes
         if str(scene.get("narration", "")).strip()
@@ -545,7 +545,7 @@ if generate:
         if total_narration_duration <= 0:
             raise RuntimeError("Could not determine the full narration duration.")
     except Exception as error:
-        st.error("Full narration generation failed:\\n" + str(error))
+        st.error("Full narration generation failed: " + str(error))
         st.stop()
 
     # Estimate scene cut points from narration length. These affect only
