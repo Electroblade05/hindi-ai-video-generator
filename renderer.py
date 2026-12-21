@@ -170,6 +170,21 @@ def mux_audio(video_path, audio_path, output_path):
         output_path
     ])
 
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError("Muxing finished but the output video is missing or empty.")
+
+    probe = subprocess.run(
+        [FFMPEG, "-i", output_path],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if "Audio:" not in probe.stderr:
+        raise RuntimeError(
+            "The rendered MP4 has no detectable audio stream. "
+            "Check the narration file and FFmpeg muxing step."
+        )
+
     return output_path
 
 
