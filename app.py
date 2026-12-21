@@ -532,7 +532,7 @@ if generate:
                 st.error("Pixabay API key missing. Add PIXABAY_API_KEY to Streamlit secrets.")
                 st.stop()
 
-remove hybrid upload check        if (visual_mode == "Image Animation" or is_hybrid) and image_mode == "Remote Stable Diffusion API":
+        if (visual_mode == "Image Animation" or is_hybrid) and image_mode == "Remote Stable Diffusion API":
             if not local_endpoint:
                 st.error("Enter a public HTTPS Stable Diffusion API URL, or select Cloudflare Workers AI.")
                 st.stop()
@@ -540,7 +540,7 @@ remove hybrid upload check        if (visual_mode == "Image Animation" or is_hyb
                 st.error("A hosted Streamlit app cannot use localhost. Enter a publicly reachable HTTPS endpoint.")
                 st.stop()
 
-remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
+    if total_ai_clip_estimate and not paid_ai_permission:
         st.error("Please confirm parent/guardian permission before using the paid Runway API.")
         st.stop()
 
@@ -757,6 +757,29 @@ remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
         visual_mode = scene["visual_mode"]
         try:
             if visual_mode == "Hybrid (Automatic Mix)":
+                # Check an optional upload once. It is never used unless vision analysis approves it.
+                uploaded_image_approved = False
+                uploaded = scene.get("uploaded_file")
+                if uploaded is not None:
+                    status.write(f"### Scene {number}: Analysing uploaded image suitability...")
+                    try:
+                        suitable, image_reason = assess_uploaded_image(
+                            uploaded_file=uploaded,
+                            scene_prompt=scene["prompt"],
+                            narration=scene["narration"],
+                            account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
+                            api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
+                        )
+                        if suitable:
+                            from image_generator import save_uploaded_image
+                            save_uploaded_image(uploaded, image_path)
+                            uploaded_image_approved = True
+                            st.success(f"Uploaded image approved for Scene {number}: {image_reason}")
+                        else:
+                            st.info(f"Uploaded image rejected for Scene {number}: {image_reason}. It will not be used.")
+                    except Exception as analysis_error:
+                        st.warning(f"Image analysis failed; the uploaded image will be skipped. {analysis_error}")
+
                 # Automatically mix four visual sources within each narration scene.
                 # The sequence repeats for longer scenes; no per-scene choice is required.
                 segment_count = max(8, int((duration + 5.99) // 6))
@@ -784,14 +807,17 @@ remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
                             source_type = 3
 
                     if source_type == 1:
-                        status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — AI image...")
-                        still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}.png")
-                        generate_scene_image(
-                            mode=image_mode,
-                            prompt=hybrid_prompt + ", alternate cinematic composition, visual beat " + str(segment_number),
-                            output_path=still_path, width=width, height=height,
-                            uploaded_file=None, local_endpoint=local_endpoint,
-                        )
+                        status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — approved upload or AI image...")
+                        if uploaded_image_approved:
+                            still_path = image_path
+                        else:
+                            still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}.png")
+                            generate_scene_image(
+                                mode=image_mode,
+                                prompt=hybrid_prompt + ", alternate cinematic composition, visual beat " + str(segment_number),
+                                output_path=still_path, width=width, height=height,
+                                uploaded_file=None, local_endpoint=local_endpoint,
+                            )
                         create_motion_scene(
                             image_path=still_path, image_paths=[still_path],
                             output_path=segment_path, duration=segment_duration,
@@ -821,13 +847,16 @@ remove required upload    if total_ai_clip_estimate and not paid_ai_permission:
                             )
                             stock_attributions.append(asset)
                         else:
-                            still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_fallback.png")
-                            generate_scene_image(
-                                mode=image_mode,
-                                prompt=hybrid_prompt + ", alternate visual beat " + str(segment_number),
-                                output_path=still_path, width=width, height=height,
-                                uploaded_file=None, local_endpoint=local_endpoint,
-                            )
+                            if uploaded_image_approved:
+                                still_path = image_path
+                            else:
+                                still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_fallback.png")
+                                generate_scene_image(
+                                    mode=image_mode,
+                                    prompt=hybrid_prompt + ", alternate visual beat " + str(segment_number),
+                                    output_path=still_path, width=width, height=height,
+                                    uploaded_file=None, local_endpoint=local_endpoint,
+                                )
                             create_motion_scene(
                                 image_path=still_path, image_paths=[still_path],
                                 output_path=segment_path, duration=segment_duration,
