@@ -345,12 +345,12 @@ source_adaptation = st.selectbox(
 # ============================================================
 
 scene_count = st.number_input(
-    "Automatic scene count",
+    "Number of scenes",
     min_value=2,
     max_value=30,
     value=6,
     step=1,
-    help="The app automatically divides your narration into this many visual scenes.",
+    help="Choose how many separate visual prompts you want to provide.",
 )
 
 
@@ -578,10 +578,14 @@ if generate:
 
     # Generate the entire script in one Edge TTS request, producing one
     # continuous audio file instead of separate MP3 files per scene.
-    full_narration = "\n\n".join(
-        str(scene["narration"]).strip()
-        for scene in scenes
-        if str(scene.get("narration", "")).strip()
+    full_narration = (
+        full_narration_input.strip()
+        if not source_url.strip()
+        else "\n\n".join(
+            str(scene["narration"]).strip()
+            for scene in scenes
+            if str(scene.get("narration", "")).strip()
+        )
     )
     narration_path = os.path.join(AUDIO_DIR, "full_narration.mp3")
     status.write(f"### Creating one continuous {language} narration...")
