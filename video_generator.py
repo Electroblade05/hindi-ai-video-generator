@@ -57,6 +57,48 @@ def get_media_duration(media_path):
     return 0.0
 
 
+def _create_keyframe_sequence(image_paths, output_path, duration, width, height):
+    """Render AI-generated keyframes as one scene with short dissolves."""
+    count = len(image_paths)
+    segment = duration / count
+    fade = min(0.18, segment * 0.20)
+    inputs = []
+    filters = []
+
+    for index, path in enumerate(image_paths):
+        inputs.extend(["-loop", "1", "-t", str(segment + fade), "-i", path])
+        filters.append(
+            f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},fps={FPS},setsar=1,format=yuv420p[v{index}]"
+        )
+
+    current = "v0"
+    for index in range(1, count):
+        output = f"x{index}"
+        offset = max(0.0, segment * index - fade * index)
+        filters.append(
+            f"[{current}][v{index}]xfade=transition=fade:duration={fade:.3f}:"
+            f"offset={offset:.3f}[{output}]"
+        )
+        current = output
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    command = [
+        FFMPEG, "-y", *inputs,
+        "-filter_complex", ";".join(filters),
+        "-map", f"[{current}]",
+        "-t", str(duration),
+        "-an", "-c:v", "libx264", "-preset", "veryfast",
+        "-pix_fmt", "yuv420p", "-r", str(FPS), output_path,
+    ]
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result.returncode != 0:
+        raise RuntimeError("FFmpeg failed while assembling keyframes.\n" + result.stderr[-4000:])
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError("Keyframe sequence render produced no video.")
+    return output_path
+
+
 def create_motion_scene(
     image_path,
     output_path,
@@ -66,18 +108,25 @@ def create_motion_scene(
     zoom_start=1.0,
     zoom_end=1.08,
     effect="zoom_in",
+    image_paths=None,
 ):
     """
     Create a vertical 9:16 animated video
     from a still image using a slow zoom effect.
     """
 
-    if not os.path.exists(image_path):
-        raise FileNotFoundError(
-            f"Image not found: {image_path}"
-        )
+    sequence = image_paths or [image_path]
+    sequence = [path for path in sequence if path and os.path.isfile(path)]
+    if not sequence:
+        raise FileNotFoundError("No valid scene images were supplied.")
 
     duration = max(float(duration), 0.1)
+
+    if len(sequence) > 1:
+        return _create_keyframe_sequence(sequence, output_path, duration, width, height)
+
+    if not os.path.exists(image_path):
+        raise FileNotFoundError(f"Image not found: {image_path}")
 
     total_frames = max(int(duration * FPS), 1)
 
