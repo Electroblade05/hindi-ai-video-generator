@@ -95,7 +95,12 @@ def split_narration_into_scenes(narration, scene_count):
     ]
     if not sentences:
         sentences = [narration]
-    count = min(count, max(1, len(narration.split())))
+    word_count = len(narration.split())
+    if word_count < count:
+        raise ValueError(
+            f"Your narration has {word_count} words but you selected {count} scenes. "
+            "Add more narration or reduce the scene count."
+        )
     segments = []
     if len(sentences) >= count:
         cursor = 0
