@@ -209,17 +209,34 @@ if production_mode == "Stock Media (All Providers)":
 pixabay_api_key = get_app_secret("PIXABAY_API_KEY")
 unsplash_access_key = get_app_secret("UNSPLASH_ACCESS_KEY")
 pexels_api_key = get_app_secret("PEXELS_API_KEY")
+coverr_api_key = get_app_secret("COVERR_API_KEY")
+smithsonian_api_key = get_app_secret("SMITHSONIAN_API_KEY")
+europeana_api_key = get_app_secret("EUROPEANA_API_KEY")
+flickr_api_key = get_app_secret("FLICKR_API_KEY")
+flickr_commercial_approved = str(get_app_secret("FLICKR_COMMERCIAL_USE_APPROVED")).lower() in ("1", "true", "yes")
 
 if production_mode in ("Stock Media (All Providers)", "Hybrid (Automatic Mix)"):
     st.sidebar.info(
-        "Full stock pool: Pixabay, Pexels, NASA and Wikimedia Commons for video; "
-        "NASA, Wikimedia Commons, Pixabay, Unsplash and Pexels for images."
+        "Video: Pixabay, Pexels, Coverr, NASA, Wikimedia Commons and Internet Archive. "
+        "Images: NASA, Wikimedia Commons, Openverse, Internet Archive, Smithsonian, "
+        "Europeana, Flickr, Pixabay, Unsplash and Pexels."
     )
     st.sidebar.caption(
-        "Optional Streamlit secrets: PIXABAY_API_KEY, PEXELS_API_KEY, "
-        "UNSPLASH_ACCESS_KEY. NASA and Wikimedia Commons need no API key. "
-        "Hybrid can use all of these providers without requiring a Pixabay key."
+        "Optional keys: PIXABAY_API_KEY, PEXELS_API_KEY, COVERR_API_KEY, "
+        "UNSPLASH_ACCESS_KEY, SMITHSONIAN_API_KEY, EUROPEANA_API_KEY and FLICKR_API_KEY. "
+        "NASA, Wikimedia Commons, Internet Archive and basic Openverse search need no key. "
+        "Flickr stays disabled unless FLICKR_COMMERCIAL_USE_APPROVED=true."
     )
+    st.sidebar.markdown(
+        "[Videos by Coverr](https://coverr.co/?utm_source=NovaTrail&utm_medium=referral&utm_campaign=api) · "
+        "[Browse Mixkit](https://mixkit.co/free-stock-video/) · "
+        "[Browse Videvo](https://www.videvo.net/)"
+    )
+    if flickr_api_key and not flickr_commercial_approved:
+        st.sidebar.warning(
+            "Flickr is disabled: obtain Flickr's prior permission for commercial API use, "
+            "then set FLICKR_COMMERCIAL_USE_APPROVED=true. A key alone is not enough."
+        )
 
 # Keep the 2D art direction consistent by avoiding photographic stock footage.
 if video_style == "2D Animated Explainer":
@@ -443,9 +460,11 @@ if uploaded_scene_images:
 
 if production_mode in ("Stock Media (All Providers)", "Hybrid (Automatic Mix)"):
     st.caption(
-        "Stock video: Pixabay, Pexels, NASA and Wikimedia Commons. "
-        "Stock images: NASA, Wikimedia Commons, Pixabay, Unsplash and Pexels. "
-        "Hybrid draws from the same complete stock pool. Provider and creator credits are listed after rendering."
+        "Stock video: Pixabay, Pexels, Coverr, NASA, Wikimedia Commons and Internet Archive. "
+        "Stock images: NASA, Wikimedia Commons, Openverse, Internet Archive, Smithsonian, "
+        "Europeana, Flickr (only when commercial API use is approved), Pixabay, Unsplash and Pexels. "
+        "Mixkit and Videvo are provided as manual browsing sources because no supported public search API was verified. "
+        "Hybrid uses the same integrated stock providers. Check each asset's licence before publishing."
     )
 
 
@@ -961,6 +980,7 @@ if generate:
                             scene["prompt"],
                             pixabay_api_key=pixabay_api_key,
                             pexels_api_key=pexels_api_key,
+                            coverr_api_key=coverr_api_key,
                             exclude_ids=tuple(sorted(used_stock_asset_ids)),
                         )
                     return search_all_stock_images(
@@ -968,6 +988,10 @@ if generate:
                         pixabay_api_key=pixabay_api_key,
                         unsplash_access_key=unsplash_access_key,
                         pexels_api_key=pexels_api_key,
+                        smithsonian_api_key=smithsonian_api_key,
+                        europeana_api_key=europeana_api_key,
+                        flickr_api_key=flickr_api_key,
+                        flickr_commercial_approved=flickr_commercial_approved,
                         exclude_ids=tuple(sorted(used_stock_asset_ids)),
                     )
 
