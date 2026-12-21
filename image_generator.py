@@ -75,9 +75,8 @@ def generate_cloudflare_image(
     # The video renderer crops this image to the requested ratio.
     enhanced_prompt = (
         prompt.strip()
-        + ", cinematic composition, highly detailed, "
-        "professional film still, realistic lighting, "
-        "sharp focus, no text, no watermark, "
+        + ", high-quality composition, clear subject, "
+        "sharp details, no text, no watermark, "
         "main subject centered with important details "
         "near the center of the frame"
     )
