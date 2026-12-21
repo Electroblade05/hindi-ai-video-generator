@@ -234,29 +234,47 @@ else:
 
 
 # ============================================================
-# SPEECH RATE
+# NATURAL VOICE DELIVERY
 # ============================================================
 
-speech_rate = st.sidebar.selectbox(
-    "Speech Rate",
+delivery_preset = st.sidebar.selectbox(
+    "Narration Delivery",
     [
-        "-15%",
-        "-10%",
-        "-5%",
-        "+0%",
-        "+5%",
-        "+10%",
-        "+15%",
+        "Natural documentary (recommended)",
+        "Warm storytelling",
+        "Energetic science explainer",
+        "Calm cinematic",
+        "Custom",
     ],
-    index=2,
+    help=(
+        "These presets adjust the neural voice's pacing and pitch. "
+        "They do not add artificial emotion or change the selected voice."
+    ),
 )
 
+delivery_settings = {
+    "Natural documentary (recommended)": ("-5%", "+0Hz"),
+    "Warm storytelling": ("-8%", "-1Hz"),
+    "Energetic science explainer": ("+0%", "+1Hz"),
+    "Calm cinematic": ("-12%", "-2Hz"),
+}
 
-voice_pitch = st.sidebar.selectbox(
-    "Voice Pitch",
-    ["-4Hz", "-2Hz", "+0Hz", "+2Hz", "+4Hz"],
-    index=2,
-)
+if delivery_preset == "Custom":
+    speech_rate = st.sidebar.select_slider(
+        "Speech Rate",
+        options=["-15%", "-10%", "-5%", "+0%", "+5%", "+10%", "+15%"],
+        value="-5%",
+    )
+    voice_pitch = st.sidebar.select_slider(
+        "Voice Pitch",
+        options=["-4Hz", "-2Hz", "+0Hz", "+2Hz", "+4Hz"],
+        value="+0Hz",
+    )
+else:
+    speech_rate, voice_pitch = delivery_settings[delivery_preset]
+    st.sidebar.caption(
+        f"Rate: {speech_rate} · Pitch: {voice_pitch}"
+    )
 
 
 # ============================================================
