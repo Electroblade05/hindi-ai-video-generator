@@ -295,3 +295,31 @@ def normalize_video(
     ])
 
     return output_path
+
+
+def loop_video_to_duration(input_path, output_path, duration, width=1080, height=1920, fps=30):
+    """Loop a stock/generated clip to narration length and normalize its format."""
+    if not os.path.isfile(input_path):
+        raise FileNotFoundError(input_path)
+    prepare_output(output_path)
+    video_filter = (
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},fps={fps},setsar=1,format=yuv420p"
+    )
+    run_ffmpeg([
+        FFMPEG, "-y",
+        "-stream_loop", "-1",
+        "-i", input_path,
+        "-t", str(max(float(duration), 0.1)),
+        "-vf", video_filter,
+        "-an",
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "23",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        output_path,
+    ])
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError("Could not prepare the stock/AI video clip.")
+    return output_path
