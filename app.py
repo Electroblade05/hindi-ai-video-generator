@@ -169,6 +169,13 @@ speech_rate = st.sidebar.selectbox(
 )
 
 
+voice_pitch = st.sidebar.selectbox(
+    "Voice Pitch",
+    ["-4Hz", "-2Hz", "+0Hz", "+2Hz", "+4Hz"],
+    index=2,
+)
+
+
 # ============================================================
 # CAPTIONS
 # ============================================================
@@ -516,6 +523,7 @@ if generate:
                 output_path=audio_path,
                 voice=selected_voice,
                 rate=speech_rate,
+                pitch=voice_pitch,
             )
 
         except Exception as error:
