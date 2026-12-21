@@ -53,8 +53,8 @@ from source_analyzer import assess_uploaded_image, create_scene_plan
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
-def cached_pixabay_search(query, api_key, media_type):
-    return search_pixabay(query, api_key, media_type)
+def cached_pixabay_search(query, api_key, media_type, exclude_ids=()):
+    return search_pixabay(query, api_key, media_type, exclude_ids=exclude_ids)
 
 
 def get_app_secret(name):
@@ -519,6 +519,8 @@ if generate:
     subtitle_files = []
     scene_durations = []
     stock_attributions = []
+    # Track Pixabay IDs across the entire output so one asset is not reused.
+    used_stock_asset_ids = set()
 
     progress = st.progress(0)
 
@@ -745,8 +747,10 @@ if generate:
 
                     if source_type == 0:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock video...")
-                        asset = cached_pixabay_search(scene["prompt"] + " cinematic footage", pixabay_api_key, "video")
+                        asset = cached_pixabay_search(scene["prompt"] + " cinematic footage", pixabay_api_key, "video", tuple(sorted(used_stock_asset_ids)))
                         if asset:
+                            if asset.get("id") is not None:
+                                used_stock_asset_ids.add(str(asset["id"]))
                             raw_path = os.path.join(SCENES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_stock.mp4")
                             download_stock_media(asset, raw_path)
                             loop_video_to_duration(raw_path, segment_path, segment_duration, width=width, height=height)
@@ -775,8 +779,10 @@ if generate:
                     elif source_type == 2:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
-                        asset = cached_pixabay_search(scene["prompt"] + " photography", pixabay_api_key, "image")
+                        asset = cached_pixabay_search(scene["prompt"] + " photography", pixabay_api_key, "image", tuple(sorted(used_stock_asset_ids)))
                         if asset:
+                            if asset.get("id") is not None:
+                                used_stock_asset_ids.add(str(asset["id"]))
                             still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_stock.jpg")
                             download_stock_media(asset, still_path)
                             create_motion_scene(
@@ -810,8 +816,10 @@ if generate:
 
             elif visual_mode == "Stock Media (Pixabay)":
                 status.write(f"### Scene {number}: Searching Pixabay stock footage...")
-                asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "video")
+                asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "video", tuple(sorted(used_stock_asset_ids)))
                 if asset:
+                    if asset.get("id") is not None:
+                        used_stock_asset_ids.add(str(asset["id"]))
                     raw_clip = os.path.join(SCENES_DIR, f"scene_{number:02d}_pixabay.mp4")
                     download_stock_media(asset, raw_clip)
                     loop_video_to_duration(
@@ -824,9 +832,11 @@ if generate:
                     stock_attributions.append(asset)
                 else:
                     status.write(f"### Scene {number}: No stock video found; searching stock images...")
-                    asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "image")
+                    asset = cached_pixabay_search(scene["prompt"], pixabay_api_key, "image", tuple(sorted(used_stock_asset_ids)))
                     if not asset:
-                        raise RuntimeError("Pixabay returned no matching video or image for this scene.")
+                        raise RuntimeError("Pixabay returned no unused matching video or image for this scene.")
+                    if asset.get("id") is not None:
+                        used_stock_asset_ids.add(str(asset["id"]))
                     stock_image = os.path.join(IMAGES_DIR, f"scene_{number:02d}_pixabay.jpg")
                     download_stock_media(asset, stock_image)
                     create_motion_scene(
