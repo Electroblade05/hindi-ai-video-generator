@@ -120,28 +120,44 @@ def concatenate_audio(
     output_path=None,
     audio_files=None
 ):
+    """Join narration clips as one continuous encoded audio stream.
+
+    Decode each source before concatenation so MP3 encoder delay/padding
+    at individual scene boundaries cannot create audible gaps.
+    """
     if audio_paths is None:
         audio_paths = audio_files
 
     audios = validate_files(audio_paths, "audio")
     prepare_output(output_path)
 
-    concat_list = create_concat_list(
-        audios, output_path, "audio"
-    )
+    command = [FFMPEG, "-y"]
+    filters = []
+    for index, path in enumerate(audios):
+        command.extend(["-i", path])
+        filters.append(
+            f"[{index}:a:0]"
+            "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
+            f"asetpts=PTS-STARTPTS[a{index}]"
+        )
 
-    try:
-        run_ffmpeg([
-            FFMPEG, "-y",
-            "-f", "concat",
-            "-safe", "0",
-            "-i", concat_list,
-            "-c", "copy",
-            output_path
-        ])
-    finally:
-        if os.path.exists(concat_list):
-            os.remove(concat_list)
+    inputs = "".join(f"[a{index}]" for index in range(len(audios)))
+    filters.append(
+        f"{inputs}concat=n={len(audios)}:v=0:a=1[outa]"
+    )
+    command.extend([
+        "-filter_complex", ";".join(filters),
+        "-map", "[outa]",
+        "-c:a", "libmp3lame",
+        "-q:a", "2",
+        "-ar", "48000",
+        "-ac", "2",
+        output_path,
+    ])
+    run_ffmpeg(command)
+
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError("Narration concatenation produced no audio file.")
 
     return output_path
 
@@ -166,7 +182,6 @@ def mux_audio(video_path, audio_path, output_path):
         "-c:v", "copy",
         "-c:a", "aac",
         "-b:a", "192k",
-        "-shortest",
         "-movflags", "+faststart",
         output_path
     ])
