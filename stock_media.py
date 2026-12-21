@@ -527,7 +527,7 @@ def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=Non
 
 
 def search_nasa_video(query, exclude_ids=None):
-    """Search NASA's public API for downloadable video assets."""
+    """Search NASA's public API and resolve a downloadable video from its asset manifest."""
     clean = _clean_query(query)
     try:
         response = requests.get(
@@ -539,6 +539,7 @@ def search_nasa_video(query, exclude_ids=None):
         items = response.json().get("collection", {}).get("items", [])
     except (requests.RequestException, ValueError) as exc:
         raise RuntimeError(f"NASA video search failed: {exc}") from exc
+
     excluded = {str(x) for x in (exclude_ids or [])}
     for item in items:
         data = (item.get("data") or [{}])[0]
@@ -546,27 +547,48 @@ def search_nasa_video(query, exclude_ids=None):
         if not nasa_id or nasa_id in excluded:
             continue
         try:
-            assets = requests.get(
-                f"https://images-api.nasa.gov/asset/{quote(nasa_id)}", timeout=30
+            asset_response = requests.get(
+                f"https://images-api.nasa.gov/asset/{quote(nasa_id)}", timeout=35
             )
-            assets.raise_for_status()
-            links = assets.json()
+            asset_response.raise_for_status()
+            manifest = asset_response.json()
         except (requests.RequestException, ValueError):
             continue
-        urls = [u for u in links if isinstance(u, str)
-                and u.lower().split("?")[0].endswith((".mp4", ".mov", ".m4v"))]
-        if not urls:
+
+        # NASA's manifest is Collection+JSON: media URLs are in collection.items[].href.
+        # Retain support for legacy/list-shaped responses as a defensive fallback.
+        entries = manifest.get("collection", {}).get("items", []) if isinstance(manifest, dict) else []
+        urls = [
+            entry.get("href") for entry in entries
+            if isinstance(entry, dict) and isinstance(entry.get("href"), str)
+        ]
+        if isinstance(manifest, list):
+            urls.extend(value for value in manifest if isinstance(value, str))
+        elif isinstance(manifest, dict):
+            urls.extend(value for value in manifest.get("items", []) if isinstance(value, str))
+
+        video_urls = [
+            url for url in urls
+            if url.lower().split("?")[0].endswith((".mp4", ".mov", ".m4v", ".webm"))
+        ]
+        if not video_urls:
             continue
-        url = next((u for u in urls if "~orig" in u.lower()), urls[0])
+
+        # Prefer MP4 for predictable FFmpeg compatibility; otherwise use the first supported format.
+        url = next((u for u in video_urls if u.lower().split("?")[0].endswith(".mp4")), video_urls[0])
         title = data.get("title", "NASA video")
+        center = data.get("center", "NASA")
         return {
-            "url": url, "page_url": f"https://images.nasa.gov/details/{quote(nasa_id)}",
-            "creator": data.get("photographer") or data.get("center") or "NASA",
-            "id": nasa_id, "tags": title, "media_type": "video", "provider": "NASA",
-            "attribution": f"Video: {title} — NASA ({data.get('center', 'NASA')})",
+            "url": url,
+            "page_url": f"https://images.nasa.gov/details/{quote(nasa_id)}",
+            "creator": data.get("photographer") or center,
+            "id": nasa_id,
+            "tags": title,
+            "media_type": "video",
+            "provider": "NASA",
+            "attribution": f"Video: {title} — NASA ({center})",
         }
     return None
-
 
 def search_wikimedia_video(query, exclude_ids=None):
     """Search Commons for video files and retain each file's licence metadata."""
