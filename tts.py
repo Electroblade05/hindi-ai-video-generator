@@ -32,7 +32,7 @@ async def _generate_voice(
 # PUBLIC FUNCTION
 # ============================================================
 
-def generate_hinglish_voice(
+def generate_voice(
     text,
     output_path,
     voice,
@@ -91,3 +91,7 @@ def generate_hinglish_voice(
         )
 
     return output_path
+
+
+# Backward-compatible alias for existing imports.
+generate_hinglish_voice = generate_voice
