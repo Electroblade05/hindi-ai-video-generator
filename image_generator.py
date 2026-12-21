@@ -286,7 +286,7 @@ def generate_local_image(
         )
     except requests.RequestException as error:
         raise RuntimeError(
-            f"Could not connect to local AI server: {error}"
+            f"Could not connect to the configured Stable Diffusion API. For hosted Streamlit, the endpoint must be publicly reachable: {error}"
         ) from error
 
     if response.status_code != 200:
@@ -372,7 +372,7 @@ def generate_scene_image(
             api_token=api_key,
         )
 
-    elif mode == "Local AI":
+    elif mode in ("Local AI", "Remote Stable Diffusion API"):
         return generate_local_image(
             prompt=prompt,
             output_path=output_path,
