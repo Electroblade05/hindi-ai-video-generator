@@ -49,7 +49,7 @@ from renderer import (
 )
 
 from stock_media import search_pixabay, download_stock_media
-from source_analyzer import assess_uploaded_image, create_scene_plan
+from source_analyzer import assess_uploaded_image, create_scene_plan, create_visual_scene_plan
 
 
 @st.cache_data(ttl=86400, show_spinner=False)
@@ -192,12 +192,19 @@ video_style = st.sidebar.selectbox(
 )
 
 if video_style == "2D Animated Explainer":
+    # Match the polished illustrated science-explainer look used in the
+    # earlier WASP-76b video: bold shapes, rich colour, layered backgrounds,
+    # clear silhouettes and smooth camera/parallax movement.
     style_prompt = (
-        "polished 2D animated science explainer illustration, "
-        "clean hand-drawn cartoon artwork, bold readable shapes, "
-        "layered illustrated background, cohesive color palette, "
-        "consistent visual design, educational animation aesthetic, "
-        "no text, no labels, no watermark"
+        "polished 2D illustrated science-explainer artwork in the same visual "
+        "direction as the earlier WASP-76b explainer, crisp confident outlines, "
+        "bold readable silhouettes, clean cel-shaded forms with subtle painted "
+        "texture, rich saturated but balanced colours, dramatic gradients, "
+        "layered parallax-ready foreground midground and background, expressive "
+        "scientific environments, cinematic educational composition, consistent "
+        "art direction and object design across all frames, visually clear and "
+        "scientifically accurate, flat 2D illustration not photorealistic, "
+        "not 3D CGI, no text, no labels, no watermark"
     )
 else:
     style_prompt = (
@@ -299,90 +306,43 @@ if image_mode == "Remote Stable Diffusion API":
 # SCENE COUNT
 # ============================================================
 
-st.subheader("🔗 Optional source video")
-source_url = st.text_input(
-    "Paste a YouTube video URL (optional)",
-    placeholder="https://www.youtube.com/watch?v=...",
-    help="The app analyses accessible captions/transcript. It does not download or copy the source video.",
-)
-source_adaptation = st.selectbox(
-    "How should the new video use the source?",
-    [
-        "Original explainer (same topic)",
-        "Scene-by-scene adaptation (new narration and visuals)",
-    ],
-    help="Both options create a new video. The second follows the broad sequence of ideas, not copied dialogue or exact shots.",
-)
-
 scene_count = st.number_input(
-    "Number of scenes",
-    min_value=1,
+    "Automatic scene count",
+    min_value=2,
     max_value=30,
-    value=5,
+    value=6,
     step=1,
+    help="The app automatically divides your narration into this many visual scenes.",
 )
 
 
 # ============================================================
-# SCENE INPUT
+# SINGLE NARRATION + SINGLE VISUAL DIRECTION
 # ============================================================
+
+st.subheader("🎙️ Complete Narration")
+full_narration_input = st.text_area(
+    narration_label,
+    height=260,
+    placeholder=narration_placeholder + " Add the complete narration for your video here.",
+    help="Write or paste the entire narration once. The app generates one continuous voice track.",
+)
+
+st.subheader("🎨 Overall Visual Prompt")
+overall_visual_prompt = st.text_area(
+    "Describe the overall visuals for the whole video",
+    height=150,
+    placeholder=(
+        "A polished 2D science explainer about WASP-76b, showing the giant "
+        "orange exoplanet, its nearby star, the extreme atmosphere and iron rain. "
+        "Keep the same illustrated art direction throughout."
+        if video_style == "2D Animated Explainer"
+        else "A cinematic science documentary about an exoplanet, with wide space views, close-up atmospheric details and scientifically accurate environments."
+    ),
+    help="This is one overall visual direction. AI creates a different matching visual prompt for each scene automatically.",
+)
 
 scenes = []
-
-
-for i in range(int(scene_count)):
-
-    st.subheader(f"🎥 Scene {i + 1}")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-
-        prompt = st.text_area(
-            "Visual Prompt",
-            key=f"prompt_{i}",
-            height=160,
-            placeholder=(
-                "Cinematic realistic Earth from space, "
-                "two moons visible, dramatic sunlight, "
-                "deep blue atmosphere, realistic "
-                "astronomy documentary frame"
-            ),
-        )
-
-    with col2:
-
-        narration = st.text_area(
-            narration_label,
-            key=f"narration_{i}",
-            height=160,
-            placeholder=narration_placeholder,
-        )
-
-    effect = "auto"
-
-    if production_mode == "Hybrid (Automatic Mix)":
-        scene_visual_mode = "Hybrid (Automatic Mix)"
-    elif production_mode == "Stock Media (Pixabay)":
-        scene_visual_mode = "Stock Media (Pixabay)"
-    else:
-        scene_visual_mode = "Image Animation"
-
-    uploaded_file = st.file_uploader(
-        "Optional scene image (the AI will use it only if it fits)",
-        type=["png", "jpg", "jpeg", "webp"],
-        key=f"upload_{i}",
-    )
-
-    scenes.append(
-        {
-            "prompt": prompt,
-            "narration": narration,
-            "effect": effect,
-            "uploaded_file": uploaded_file,
-            "visual_mode": scene_visual_mode,
-        }
-    )
 
 
 # ============================================================
@@ -415,10 +375,15 @@ generate = st.button(
 
 if generate:
 
-    # If a source URL is supplied, build all scenes from its accessible transcript.
+    scene_visual_mode = (
+        "Hybrid (Automatic Mix)" if production_mode == "Hybrid (Automatic Mix)" else
+        "Stock Media (Pixabay)" if production_mode == "Stock Media (Pixabay)" else
+        "Image Animation"
+    )
+
     if source_url.strip():
         try:
-            st.info("Analysing source video transcript and building your scene plan...")
+            st.info("Analysing source captions and building the visual plan...")
             cloudflare_account_id = get_app_secret("CLOUDFLARE_ACCOUNT_ID")
             cloudflare_api_token = get_app_secret("CLOUDFLARE_API_TOKEN")
             planned_scenes, source_video_id = create_scene_plan(
@@ -429,28 +394,60 @@ if generate:
                 account_id=cloudflare_account_id,
                 api_token=cloudflare_api_token,
             )
-            uploaded_scene_files = [scene.get("uploaded_file") for scene in scenes]
             scenes = [
                 {
                     "prompt": item["prompt"],
                     "narration": item["narration"],
                     "effect": "auto",
-                    "uploaded_file": uploaded_scene_files[scene_index] if scene_index < len(uploaded_scene_files) else None,
-                    "visual_mode": "Hybrid (Automatic Mix)" if production_mode == "Hybrid (Automatic Mix)" else (
-                        "Stock Media (Pixabay)" if production_mode == "Stock Media (Pixabay)" else "Image Animation"
-                    ),
+                    "uploaded_file": None,
+                    "visual_mode": scene_visual_mode,
                 }
-                for scene_index, item in enumerate(planned_scenes)
+                for item in planned_scenes
             ]
-            st.success(f"Source analysed. Created {len(scenes)} original scenes from video ID {source_video_id}.")
-            for scene_index, planned in enumerate(scenes, start=1):
-                with st.expander(f"Review generated Scene {scene_index}", expanded=False):
-                    st.write("**Visual prompt**")
-                    st.write(planned["prompt"])
-                    st.write("**Narration**")
-                    st.write(planned["narration"])
+            st.success(
+                f"Source analysed. Created {len(scenes)} scenes from accessible captions "
+                f"for video ID {source_video_id}."
+            )
         except Exception as error:
             st.error(f"Source-video analysis failed: {error}")
+            st.stop()
+    else:
+        if not full_narration_input.strip():
+            st.error("Enter your complete narration before generating the video.")
+            st.stop()
+        if not overall_visual_prompt.strip():
+            st.error("Enter one overall visual prompt before generating the video.")
+            st.stop()
+
+        try:
+            st.info("Automatically dividing your narration into scenes and planning matching visuals...")
+            planned_scenes = create_visual_scene_plan(
+                narration=full_narration_input.strip(),
+                visual_direction=overall_visual_prompt.strip(),
+                language=language,
+                scene_count=int(scene_count),
+                account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
+                api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
+            )
+            scenes = [
+                {
+                    "prompt": item["prompt"],
+                    "narration": item["narration"],
+                    "effect": "auto",
+                    "uploaded_file": None,
+                    "visual_mode": scene_visual_mode,
+                }
+                for item in planned_scenes
+            ]
+            st.success(f"Created {len(scenes)} visual scenes from your single narration and visual prompt.")
+            with st.expander("Review the automatically created scene plan", expanded=False):
+                for scene_index, planned in enumerate(scenes, start=1):
+                    st.markdown(f"**Scene {scene_index} — Visual prompt**")
+                    st.write(planned["prompt"])
+                    st.markdown(f"**Narration segment**")
+                    st.write(planned["narration"])
+        except Exception as error:
+            st.error(f"Automatic scene planning failed: {error}")
             st.stop()
 
     # ========================================================
