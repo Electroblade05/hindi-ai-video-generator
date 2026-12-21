@@ -400,74 +400,43 @@ if generate:
         "Image Animation"
     )
 
-    if source_url.strip():
-        try:
-            st.info("Analysing source captions and building the visual plan...")
-            cloudflare_account_id = get_app_secret("CLOUDFLARE_ACCOUNT_ID")
-            cloudflare_api_token = get_app_secret("CLOUDFLARE_API_TOKEN")
-            planned_scenes, source_video_id = create_scene_plan(
-                url=source_url.strip(),
-                adaptation=source_adaptation,
-                language=language,
-                scene_count=int(scene_count),
-                account_id=cloudflare_account_id,
-                api_token=cloudflare_api_token,
-            )
-            scenes = [
-                {
-                    "prompt": item["prompt"],
-                    "narration": item["narration"],
-                    "effect": "auto",
-                    "uploaded_file": None,
-                    "visual_mode": scene_visual_mode,
-                }
-                for item in planned_scenes
-            ]
-            st.success(
-                f"Source analysed. Created {len(scenes)} scenes from accessible captions "
-                f"for video ID {source_video_id}."
-            )
-        except Exception as error:
-            st.error(f"Source-video analysis failed: {error}")
-            st.stop()
-    else:
-        if not full_narration_input.strip():
-            st.error("Enter your complete narration before generating the video.")
-            st.stop()
-        if not overall_visual_prompt.strip():
-            st.error("Enter one overall visual prompt before generating the video.")
-            st.stop()
+    if not full_narration_input.strip():
+        st.error("Enter your complete narration before generating the video.")
+        st.stop()
+    if not overall_visual_prompt.strip():
+        st.error("Enter one overall visual prompt before generating the video.")
+        st.stop()
 
-        try:
-            st.info("Automatically dividing your narration into scenes and planning matching visuals...")
-            planned_scenes = create_visual_scene_plan(
-                narration=full_narration_input.strip(),
-                visual_direction=overall_visual_prompt.strip(),
-                language=language,
-                scene_count=int(scene_count),
-                account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
-                api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
-            )
-            scenes = [
-                {
-                    "prompt": item["prompt"],
-                    "narration": item["narration"],
-                    "effect": "auto",
-                    "uploaded_file": None,
-                    "visual_mode": scene_visual_mode,
-                }
-                for item in planned_scenes
-            ]
-            st.success(f"Created {len(scenes)} visual scenes from your single narration and visual prompt.")
-            with st.expander("Review the automatically created scene plan", expanded=False):
-                for scene_index, planned in enumerate(scenes, start=1):
-                    st.markdown(f"**Scene {scene_index} — Visual prompt**")
-                    st.write(planned["prompt"])
-                    st.markdown(f"**Narration segment**")
-                    st.write(planned["narration"])
-        except Exception as error:
-            st.error(f"Automatic scene planning failed: {error}")
-            st.stop()
+    try:
+        st.info("Automatically dividing your narration into scenes and planning matching visuals...")
+        planned_scenes = create_visual_scene_plan(
+            narration=full_narration_input.strip(),
+            visual_direction=overall_visual_prompt.strip(),
+            language=language,
+            scene_count=int(scene_count),
+            account_id=get_app_secret("CLOUDFLARE_ACCOUNT_ID"),
+            api_token=get_app_secret("CLOUDFLARE_API_TOKEN"),
+        )
+        scenes = [
+            {
+                "prompt": item["prompt"],
+                "narration": item["narration"],
+                "effect": "auto",
+                "uploaded_file": None,
+                "visual_mode": scene_visual_mode,
+            }
+            for item in planned_scenes
+        ]
+        st.success(f"Created {len(scenes)} visual scenes from your single narration and visual prompt.")
+        with st.expander("Review the automatically created scene plan", expanded=False):
+            for scene_index, planned in enumerate(scenes, start=1):
+                st.markdown(f"**Scene {scene_index} — Visual prompt**")
+                st.write(planned["prompt"])
+                st.markdown("**Narration segment**")
+                st.write(planned["narration"])
+    except Exception as error:
+        st.error(f"Automatic scene planning failed: {error}")
+        st.stop()
 
     # ========================================================
     # VALIDATION
