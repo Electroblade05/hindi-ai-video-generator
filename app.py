@@ -465,6 +465,7 @@ if generate:
                     "settling final composition, same scene and visual identity",
                 ]
                 for frame_index, frame_path in enumerate(frame_paths):
+                    status.write(f"### Scene {number}: Generating animation keyframe {frame_index + 1}/7...")
                     frame_prompt = (
                         final_visual_prompt
                         + ". Sequential animation keyframe " + str(frame_index + 1) + " of 7. "
