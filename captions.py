@@ -47,7 +47,7 @@ def parse_srt_time(value):
 # SPLIT TEXT INTO COMPACT CAPTIONS
 # ============================================================
 
-def split_text(text, max_chars=28, max_words=5):
+def split_text(text, max_chars=34, max_words=6):
     words = re.findall(r"\S+", text.strip())
 
     if not words:
@@ -82,8 +82,8 @@ def create_scene_srt(
     narration,
     duration,
     output_path,
-    max_chars=28,
-    max_words=5,
+    max_chars=34,
+    max_words=6,
 ):
     if duration <= 0:
         raise ValueError("Scene duration must be positive.")
