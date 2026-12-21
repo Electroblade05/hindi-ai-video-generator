@@ -88,7 +88,7 @@ def create_visual_scene_plan(narration, visual_direction, language, scene_count,
     the text model for one matching visual prompt per segment. The narration
     itself is never rewritten by the model.
     """
-    narration = re.sub(r"\\s+", " ", str(narration or "")).strip()
+    narration = re.sub(r"\s+", " ", str(narration or "")).strip()
     visual_direction = str(visual_direction or "").strip()
     count = max(1, min(int(scene_count), 30))
 
@@ -100,7 +100,7 @@ def create_visual_scene_plan(narration, visual_direction, language, scene_count,
     # Prefer sentence boundaries so the narration remains natural when read.
     sentences = [
         part.strip()
-        for part in re.split(r"(?<=[.!?।])\\s+", narration)
+        for part in re.split(r"(?<=[.!?।])\s+", narration)
         if part.strip()
     ]
     if not sentences:
@@ -150,7 +150,7 @@ def create_visual_scene_plan(narration, visual_direction, language, scene_count,
     if not scene_segments:
         scene_segments = [narration]
 
-    numbered_segments = "\\n".join(
+    numbered_segments = "\n".join(
         f"SCENE {index + 1} NARRATION: {segment}"
         for index, segment in enumerate(scene_segments)
     )
@@ -186,7 +186,7 @@ Narration segments:
         api_token,
     )
     generated = result.get("response") or result.get("output") or ""
-    match = re.search(r"\\[\\s*\\{.*\\}\\s*\\]", generated, re.S)
+    match = re.search(r"\[\s*\{.*\}\s*\]", generated, re.S)
     if not match:
         raise RuntimeError("The AI did not return a valid visual scene plan. Please try again.")
     try:
