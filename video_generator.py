@@ -75,7 +75,7 @@ def _create_keyframe_sequence(image_paths, output_path, duration, width, height)
     current = "v0"
     for index in range(1, count):
         output = f"x{index}"
-        offset = max(0.0, segment * index - fade * index)
+        offset = segment * index
         filters.append(
             f"[{current}][v{index}]xfade=transition=fade:duration={fade:.3f}:"
             f"offset={offset:.3f}[{output}]"
