@@ -88,10 +88,11 @@ def generate_cloudflare_image(
         + selected_model
     )
 
+    # FLUX.1 Schnell's current Workers AI schema rejects the
+    # optional "seed" field. Do not send unsupported properties.
     payload = {
         "prompt": enhanced_prompt[:2048],
         "steps": max(1, min(int(steps), 8)),
-        "seed": random.randint(1, 2_000_000_000),
     }
 
     headers = {
