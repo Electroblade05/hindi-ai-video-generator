@@ -323,3 +323,184 @@ def loop_video_to_duration(input_path, output_path, duration, width=1080, height
     if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
         raise RuntimeError("Could not prepare the stock/AI video clip.")
     return output_path
+
+
+
+# ============================================================
+# THUMBNAIL GENERATION
+# ============================================================
+
+def _fit_thumbnail_image(image, width, height):
+    """Crop an image to the requested thumbnail aspect ratio."""
+    from PIL import ImageOps
+    image = image.convert("RGB")
+    return ImageOps.fit(
+        image,
+        (int(width), int(height)),
+        method=Image.Resampling.LANCZOS,
+        centering=(0.5, 0.45),
+    )
+
+
+def _draw_thumbnail_title(image, title):
+    """Add a readable title panel while preserving the image."""
+    if not title or not title.strip():
+        return image
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = image.convert("RGBA")
+    width, height = image.size
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    # A subtle dark panel gives text contrast without covering the subject.
+    panel_top = int(height * 0.67)
+    draw.rectangle(
+        (0, panel_top, width, height),
+        fill=(0, 0, 0, 155),
+    )
+
+    font_candidates = [
+        os.path.join(FONT_DIR, "NotoSansDevanagari-Bold.ttf"),
+        os.path.join(FONT_DIR, "NotoSansDevanagari-Regular.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    font_path = next((p for p in font_candidates if os.path.isfile(p)), None)
+
+    font_size = max(28, int(height * 0.075))
+    font = ImageFont.truetype(font_path, font_size) if font_path else ImageFont.load_default()
+    max_width = int(width * 0.88)
+    words = title.strip().split()
+    lines = []
+    current = ""
+
+    for word in words:
+        candidate = (current + " " + word).strip()
+        if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+
+    # Keep the title within the lower third; shrink if it wraps too much.
+    while len(lines) > 3 and font_size > 22:
+        font_size -= 3
+        font = ImageFont.truetype(font_path, font_size) if font_path else ImageFont.load_default()
+        lines = []
+        current = ""
+        for word in words:
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
+                current = candidate
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+
+    line_heights = [
+        draw.textbbox((0, 0), line, font=font)[3] - draw.textbbox((0, 0), line, font=font)[1]
+        for line in lines
+    ]
+    total_height = sum(line_heights) + max(0, len(lines) - 1) * int(font_size * 0.16)
+    y = max(panel_top + 8, height - total_height - int(height * 0.045))
+
+    for line, line_height in zip(lines, line_heights):
+        bbox = draw.textbbox((0, 0), line, font=font, stroke_width=2)
+        text_width = bbox[2] - bbox[0]
+        x = max(12, (width - text_width) // 2)
+        draw.text(
+            (x, y),
+            line,
+            font=font,
+            fill=(255, 255, 255, 255),
+            stroke_width=2,
+            stroke_fill=(0, 0, 0, 230),
+        )
+        y += line_height + int(font_size * 0.16)
+
+    return Image.alpha_composite(image, overlay).convert("RGB")
+
+
+def create_thumbnail_from_image(
+    image_path,
+    output_path,
+    width=1280,
+    height=720,
+    title="",
+):
+    """Create a correctly sized PNG thumbnail from a still image."""
+    from PIL import Image
+
+    if not os.path.isfile(image_path):
+        raise FileNotFoundError(image_path)
+    prepare_output(output_path)
+    with Image.open(image_path) as source:
+        image = _fit_thumbnail_image(source, width, height)
+    image = _draw_thumbnail_title(image, title)
+    image.save(output_path, format="PNG", optimize=True)
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError("Thumbnail image was not created.")
+    return output_path
+
+
+def create_thumbnail_from_video(
+    video_path,
+    output_path,
+    width=1280,
+    height=720,
+    title="",
+):
+    """Extract a representative frame and format it as a PNG thumbnail."""
+    import tempfile
+    from PIL import Image
+
+    if not os.path.isfile(video_path):
+        raise FileNotFoundError(video_path)
+    prepare_output(output_path)
+
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            video_path,
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    try:
+        duration = max(0.0, float(probe.stdout.strip()))
+    except (TypeError, ValueError):
+        duration = 0.0
+    seek_seconds = max(0.0, min(duration * 0.2, max(0.0, duration - 0.1)))
+
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as temp:
+        frame_path = temp.name
+    try:
+        run_ffmpeg([
+            FFMPEG, "-y",
+            "-ss", str(seek_seconds),
+            "-i", video_path,
+            "-frames:v", "1",
+            "-q:v", "2",
+            frame_path,
+        ])
+        with Image.open(frame_path) as source:
+            image = _fit_thumbnail_image(source, width, height)
+        image = _draw_thumbnail_title(image, title)
+        image.save(output_path, format="PNG", optimize=True)
+    finally:
+        if os.path.exists(frame_path):
+            os.remove(frame_path)
+
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError("Automatic thumbnail extraction failed.")
+    return output_path
