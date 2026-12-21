@@ -82,6 +82,61 @@ def fetch_youtube_transcript(url):
         ) from error
 
 
+def split_narration_into_scenes(narration, scene_count):
+    """Split narration into ordered scene segments without changing its wording."""
+    narration = re.sub(r"\\s+", " ", str(narration or "")).strip()
+    if len(narration) < 20:
+        raise ValueError("The narration is too short. Add a little more detail.")
+    count = max(1, min(int(scene_count), 30))
+    sentences = [
+        part.strip()
+        for part in re.split(r"(?<=[.!?।])\\s+", narration)
+        if part.strip()
+    ]
+    if not sentences:
+        sentences = [narration]
+    count = min(count, max(1, len(narration.split())))
+    segments = []
+    if len(sentences) >= count:
+        cursor = 0
+        remaining_words = sum(max(1, len(item.split())) for item in sentences)
+        for scene_index in range(count):
+            remaining_scenes = count - scene_index
+            if remaining_scenes == 1:
+                selected = sentences[cursor:]
+            else:
+                target = remaining_words / remaining_scenes
+                selected = []
+                selected_words = 0
+                max_end = len(sentences) - (remaining_scenes - 1)
+                while cursor < max_end:
+                    sentence = sentences[cursor]
+                    words = max(1, len(sentence.split()))
+                    if selected and abs(selected_words - target) <= abs(selected_words + words - target):
+                        break
+                    selected.append(sentence)
+                    selected_words += words
+                    cursor += 1
+                    if selected_words >= target:
+                        break
+            if not selected:
+                selected = [sentences[cursor]]
+                cursor += 1
+            segments.append(" ".join(selected))
+            remaining_words -= sum(max(1, len(item.split())) for item in selected)
+    else:
+        words = narration.split()
+        for scene_index in range(count):
+            start = round(scene_index * len(words) / count)
+            end = round((scene_index + 1) * len(words) / count)
+            segment = " ".join(words[start:end]).strip()
+            if segment:
+                segments.append(segment)
+    if not segments:
+        segments = [narration]
+    return segments
+
+
 def create_visual_scene_plan(narration, visual_direction, language, scene_count, account_id, api_token):
     """
     Split a single user narration into scene-sized verbatim segments, then ask
