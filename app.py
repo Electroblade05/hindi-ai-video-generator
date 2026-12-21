@@ -6,7 +6,6 @@ from config import (
     MALE_HINDI_VOICE,
     FEMALE_ENGLISH_VOICE,
     MALE_ENGLISH_VOICE,
-    DEFAULT_LOCAL_IMAGE_ENDPOINT,
     OUTPUT_DIR,
     IMAGES_DIR,
     AUDIO_DIR,
@@ -132,7 +131,7 @@ else:
 video_style = st.sidebar.selectbox(
     "Video Style",
     ["Cinematic", "2D Animated Explainer"],
-    help="2D mode creates illustrated scenes with motion effects, not frame-by-frame character animation.",
+    help="2D mode creates AI-generated keyframes with transitions; it is not full character-rig animation.",
 )
 
 if video_style == "2D Animated Explainer":
@@ -166,7 +165,7 @@ speech_rate = st.sidebar.selectbox(
         "+10%",
         "+15%",
     ],
-    index=3,
+    index=2,
 )
 
 
@@ -188,7 +187,7 @@ image_mode = st.sidebar.selectbox(
     "Image Generation Mode",
     [
         "Cloudflare Workers AI",
-        "Local AI",
+        "Remote Stable Diffusion API",
         "Upload Image",
     ],
 )
@@ -197,20 +196,21 @@ image_mode = st.sidebar.selectbox(
 # LOCAL IMAGE SERVER
 # ============================================================
 
-local_endpoint = DEFAULT_LOCAL_IMAGE_ENDPOINT
+local_endpoint = ""
 
 
-if image_mode == "Local AI":
+if image_mode == "Remote Stable Diffusion API":
 
     local_endpoint = st.sidebar.text_input(
-        "Local AI Endpoint",
-        value=DEFAULT_LOCAL_IMAGE_ENDPOINT,
-    )
+        "Public Stable Diffusion API URL",
+        value="",
+        placeholder="https://your-public-api.example.com",
+        help="Use a publicly reachable HTTPS URL. localhost and 127.0.0.1 will not work from hosted Streamlit.",
+    ).strip()
 
     st.sidebar.info(
-        "The endpoint must provide a "
-        "Stable-Diffusion WebUI-compatible "
-        "/sdapi/v1/txt2img API."
+        "A hosted Streamlit app cannot reach Stable Diffusion running only on your phone or PC. "
+        "Expose the API securely through a public HTTPS tunnel, or choose Cloudflare Workers AI."
     )
 
 
@@ -343,6 +343,14 @@ if generate:
 
             st.stop()
 
+        if image_mode == "Remote Stable Diffusion API":
+            if not local_endpoint:
+                st.error("Enter a public HTTPS Stable Diffusion API URL, or select Cloudflare Workers AI.")
+                st.stop()
+            if "127.0.0.1" in local_endpoint or "localhost" in local_endpoint:
+                st.error("A hosted Streamlit app cannot use localhost. Enter a publicly reachable HTTPS endpoint.")
+                st.stop()
+
         if image_mode == "Upload Image":
 
             if scene["uploaded_file"] is None:
@@ -404,6 +412,10 @@ if generate:
             IMAGES_DIR,
             f"scene_{number:02d}.png",
         )
+        frame_paths = [
+            os.path.join(IMAGES_DIR, f"scene_{number:02d}_frame_{frame:02d}.png")
+            for frame in range(1, 8)
+        ]
 
         audio_path = os.path.join(
             AUDIO_DIR,
@@ -431,15 +443,47 @@ if generate:
         try:
 
             final_visual_prompt = scene["prompt"].strip() + ", " + style_prompt
-            generate_scene_image(
-                mode=image_mode,
-                prompt=final_visual_prompt,
-                output_path=image_path,
-                width=width,
-                height=height,
-                uploaded_file=scene["uploaded_file"],
-                local_endpoint=local_endpoint,
-            )
+            if image_mode == "Upload Image":
+                generate_scene_image(
+                    mode=image_mode,
+                    prompt=final_visual_prompt,
+                    output_path=image_path,
+                    width=width,
+                    height=height,
+                    uploaded_file=scene["uploaded_file"],
+                    local_endpoint=local_endpoint,
+                )
+                frame_paths = [image_path]
+            else:
+                frame_motion = [
+                    "establishing wide view, opening composition",
+                    "camera moves slightly closer, subject remains identical",
+                    "subject shifts subtly to the right, same environment",
+                    "new intermediate pose, preserve character and object design",
+                    "camera gently moves around the same subject",
+                    "subject continues the same action, consistent lighting",
+                    "settling final composition, same scene and visual identity",
+                ]
+                for frame_index, frame_path in enumerate(frame_paths):
+                    frame_prompt = (
+                        final_visual_prompt
+                        + ". Sequential animation keyframe " + str(frame_index + 1) + " of 7. "
+                        + "Maintain the same main subject, silhouette, colors, art style, scale, "
+                        + "lighting and background continuity. "
+                        + frame_motion[frame_index]
+                        + ". Change only pose, camera framing or small action details."
+                    )
+                    generate_scene_image(
+                        mode=image_mode,
+                        prompt=frame_prompt,
+                        output_path=frame_path,
+                        width=width,
+                        height=height,
+                        uploaded_file=None,
+                        local_endpoint=local_endpoint,
+                    )
+                from PIL import Image
+                Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
 
         except Exception as error:
 
@@ -523,6 +567,7 @@ if generate:
 
             create_motion_scene(
                 image_path=image_path,
+                image_paths=frame_paths,
                 output_path=scene_video,
                 duration=duration,
                 width=width,
