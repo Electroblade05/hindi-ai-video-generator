@@ -257,6 +257,12 @@ flickr_commercial_approved = str(get_app_secret("FLICKR_COMMERCIAL_USE_APPROVED"
 google_api_key = get_app_secret("GOOGLE_CSE_API_KEY")
 google_search_engine_id = get_app_secret("GOOGLE_CSE_SEARCH_ENGINE_ID")
 
+st.sidebar.caption(
+    "Google Images discovery is wired into Image Animation's stock fallback, Hybrid image segments, "
+    "and Stock Media image search. It requires eligible Google Custom Search credentials; "
+    "Google does not provide a reliable commercial-licence guarantee, so verify the original source."
+)
+
 if production_mode in ("Stock Media (All Providers)", "Hybrid (Automatic Mix)"):
     st.sidebar.info(
         "Video: Pixabay, Pexels, Coverr, NASA, Wikimedia Commons and Internet Archive. "
