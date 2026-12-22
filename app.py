@@ -410,10 +410,11 @@ image_mode = st.sidebar.selectbox(
 )
 
 st.sidebar.caption(
-    "Cloudflare mode: Cloudflare → optional ModelScope → optional backup Stable Diffusion → stock media. "
-    "Remote mode: your Stable Diffusion endpoint → optional ModelScope → stock media. "
-    "Add MODELSCOPE_API_KEY and MODELSCOPE_IMAGE_MODEL in private Streamlit Secrets to enable ModelScope. "
-    "Check the model's daily allowance and usage licence."
+    "Cloudflare mode: Cloudflare → optional ModelScope → AI Horde community workers → optional backup Stable Diffusion → stock media. "
+    "Remote mode: your Stable Diffusion endpoint → optional ModelScope → AI Horde → stock media. "
+    "ModelScope needs MODELSCOPE_API_KEY and MODELSCOPE_IMAGE_MODEL in private Streamlit Secrets. "
+    "AI Horde works without a key; AI_HORDE_API_KEY is optional and can improve queue priority. "
+    "Anonymous AI Horde requests may wait longer because volunteer workers handle generation."
 )
 
 # ============================================================
