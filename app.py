@@ -767,6 +767,55 @@ if generate:
     stock_attributions = []
     # Track Pixabay IDs across the entire output so one asset is not reused.
     used_stock_asset_ids = set()
+    cloudflare_quota_exhausted = False
+
+    def render_stock_fallback(query, output_path, clip_duration, label):
+        """Use another licensed stock format when AI image generation is unavailable."""
+        search_errors = []
+        assets = []
+        try:
+            assets.append(search_all_stock_images(
+                query, pixabay_api_key=pixabay_api_key,
+                unsplash_access_key=unsplash_access_key, pexels_api_key=pexels_api_key,
+                smithsonian_api_key=smithsonian_api_key, europeana_api_key=europeana_api_key,
+                flickr_api_key=flickr_api_key, flickr_commercial_approved=flickr_commercial_approved,
+                exclude_ids=tuple(sorted(used_stock_asset_ids)),
+            ))
+        except Exception as error:
+            search_errors.append(str(error))
+        try:
+            assets.append(search_all_stock_videos(
+                query, pixabay_api_key=pixabay_api_key, pexels_api_key=pexels_api_key,
+                coverr_api_key=coverr_api_key, exclude_ids=tuple(sorted(used_stock_asset_ids)),
+            ))
+        except Exception as error:
+            search_errors.append(str(error))
+        asset = next((item for item in assets if item), None)
+        if not asset:
+            detail = " | ".join(search_errors[-2:])
+            raise RuntimeError(
+                f"Cloudflare daily quota is exhausted and no stock fallback was found for {label}. "
+                "Wait for the quota reset or configure another image provider. " + detail
+            )
+        if asset.get("id") is not None:
+            used_stock_asset_ids.add(str(asset["id"]))
+        stock_attributions.append(asset)
+        if asset.get("media_type") == "video":
+            raw_path = os.path.splitext(output_path)[0] + "_stock.mp4"
+            download_stock_media(asset, raw_path)
+            loop_video_to_duration(raw_path, output_path, clip_duration, width=width, height=height)
+        else:
+            ext = os.path.splitext(asset.get("url", "").split("?")[0])[1].lower()
+            if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                ext = ".jpg"
+            still_path = os.path.splitext(output_path)[0] + "_stock" + ext
+            download_stock_media(asset, still_path)
+            create_motion_scene(
+                image_path=still_path, image_paths=[still_path], output_path=output_path,
+                duration=clip_duration, width=width, height=height,
+                effect=choose_motion_effect(query, ""),
+            )
+        return asset
 
     progress = st.progress(0)
     status = st.empty()
@@ -976,20 +1025,37 @@ if generate:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — approved upload or AI image...")
                         if uploaded_image_approved:
                             still_path = image_path
+                            create_motion_scene(
+                                image_path=still_path, image_paths=[still_path], output_path=segment_path,
+                                duration=segment_duration, width=width, height=height,
+                                effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                            )
+                        elif cloudflare_quota_exhausted and image_mode == "Cloudflare Workers AI":
+                            render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                         else:
                             still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}.png")
-                            generate_scene_image(
-                                mode=image_mode,
-                                prompt=hybrid_prompt + ", alternate cinematic composition, visual beat " + str(segment_number),
-                                output_path=still_path, width=width, height=height,
-                                uploaded_file=None, local_endpoint=local_endpoint,
-                            )
-                        create_motion_scene(
-                            image_path=still_path, image_paths=[still_path],
-                            output_path=segment_path, duration=segment_duration,
-                            width=width, height=height, effect=choose_motion_effect(scene["prompt"], scene["narration"]),
-                        )
-
+                            try:
+                                generate_scene_image(
+                                    mode=image_mode,
+                                    prompt=hybrid_prompt + ", alternate cinematic composition, visual beat " + str(segment_number),
+                                    output_path=still_path, width=width, height=height,
+                                    uploaded_file=None, local_endpoint=local_endpoint,
+                                )
+                            except Exception as image_error:
+                                message = str(image_error).lower()
+                                quota_error = ("daily quota" in message or "daily allowance" in message
+                                               or "used up your daily free allocation" in message or "4006" in message)
+                                if image_mode != "Cloudflare Workers AI" or not quota_error:
+                                    raise
+                                cloudflare_quota_exhausted = True
+                                st.warning("Cloudflare's daily AI allocation is exhausted. Switching remaining Hybrid segments to stock media.")
+                                render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
+                            else:
+                                create_motion_scene(
+                                    image_path=still_path, image_paths=[still_path], output_path=segment_path,
+                                    duration=segment_duration, width=width, height=height,
+                                    effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                                )
                     elif source_type == 2:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
@@ -1014,19 +1080,37 @@ if generate:
                         else:
                             if uploaded_image_approved:
                                 still_path = image_path
+                                create_motion_scene(
+                                    image_path=still_path, image_paths=[still_path], output_path=segment_path,
+                                    duration=segment_duration, width=width, height=height,
+                                    effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                                )
+                            elif cloudflare_quota_exhausted and image_mode == "Cloudflare Workers AI":
+                                render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                             else:
                                 still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_fallback.png")
-                                generate_scene_image(
-                                    mode=image_mode,
-                                    prompt=hybrid_prompt + ", alternate visual beat " + str(segment_number),
-                                    output_path=still_path, width=width, height=height,
-                                    uploaded_file=None, local_endpoint=local_endpoint,
-                                )
-                            create_motion_scene(
-                                image_path=still_path, image_paths=[still_path],
-                                output_path=segment_path, duration=segment_duration,
-                                width=width, height=height, effect=choose_motion_effect(scene["prompt"], scene["narration"]),
-                            )
+                                try:
+                                    generate_scene_image(
+                                        mode=image_mode,
+                                        prompt=hybrid_prompt + ", alternate visual beat " + str(segment_number),
+                                        output_path=still_path, width=width, height=height,
+                                        uploaded_file=None, local_endpoint=local_endpoint,
+                                    )
+                                except Exception as image_error:
+                                    message = str(image_error).lower()
+                                    quota_error = ("daily quota" in message or "daily allowance" in message
+                                                   or "used up your daily free allocation" in message or "4006" in message)
+                                    if image_mode != "Cloudflare Workers AI" or not quota_error:
+                                        raise
+                                    cloudflare_quota_exhausted = True
+                                    st.warning("Cloudflare's daily AI allocation is exhausted. Switching remaining Hybrid segments to stock media.")
+                                    render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
+                                else:
+                                    create_motion_scene(
+                                        image_path=still_path, image_paths=[still_path], output_path=segment_path,
+                                        duration=segment_duration, width=width, height=height,
+                                        effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                                    )
 
                     if not os.path.isfile(segment_path):
                         raise RuntimeError(f"Hybrid segment {segment_number} did not produce a video.")
@@ -1104,27 +1188,32 @@ if generate:
                             effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                         )
                 else:
-                    # If both stock formats miss, preserve generation continuity.
-                    status.write(f"### Scene {number}: No stock result; generating an AI visual fallback...")
-                    fallback_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_stock_fallback.png")
-                    generate_scene_image(
-                        mode=image_mode,
-                        prompt=scene["prompt"].strip() + ", " + style_prompt,
-                        output_path=fallback_path,
-                        width=width,
-                        height=height,
-                        uploaded_file=None,
-                        local_endpoint=local_endpoint,
-                    )
-                    create_motion_scene(
-                        image_path=fallback_path,
-                        image_paths=[fallback_path],
-                        output_path=scene_video,
-                        duration=duration,
-                        width=width,
-                        height=height,
-                        effect=choose_motion_effect(scene["prompt"], scene["narration"]),
-                    )
+                    if cloudflare_quota_exhausted and image_mode == "Cloudflare Workers AI":
+                        render_stock_fallback(scene["prompt"], scene_video, duration, f"scene {number}")
+                    else:
+                        status.write(f"### Scene {number}: No stock result; trying AI visual fallback...")
+                        fallback_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_stock_fallback.png")
+                        try:
+                            generate_scene_image(
+                                mode=image_mode, prompt=scene["prompt"].strip() + ", " + style_prompt,
+                                output_path=fallback_path, width=width, height=height,
+                                uploaded_file=None, local_endpoint=local_endpoint,
+                            )
+                        except Exception as image_error:
+                            message = str(image_error).lower()
+                            quota_error = ("daily quota" in message or "daily allowance" in message
+                                           or "used up your daily free allocation" in message or "4006" in message)
+                            if image_mode != "Cloudflare Workers AI" or not quota_error:
+                                raise
+                            cloudflare_quota_exhausted = True
+                            st.warning("Cloudflare's daily AI allocation is exhausted. Trying stock-only fallbacks for remaining scenes.")
+                            render_stock_fallback(scene["prompt"], scene_video, duration, f"scene {number}")
+                        else:
+                            create_motion_scene(
+                                image_path=fallback_path, image_paths=[fallback_path], output_path=scene_video,
+                                duration=duration, width=width, height=height,
+                                effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                            )
 
             else:
                 status.write(f"### Scene {number}: Creating image-based animation...")
