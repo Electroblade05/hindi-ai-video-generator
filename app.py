@@ -343,10 +343,12 @@ delivery_preset = st.sidebar.selectbox(
 # male neural voice sound steadier and clearer without making it unnaturally deep.
 if voice_option == "Male (Hindi)":
     delivery_settings = {
-        "Natural documentary (recommended)": ("-7%", "-1Hz"),
-        "Warm storytelling": ("-9%", "-2Hz"),
-        "Energetic science explainer": ("-3%", "+0Hz"),
-        "Calm cinematic": ("-12%", "-3Hz"),
+        # Keep pitch close to the voice's natural register; excessive slowing
+        # and pitch reduction can make neural narration sound synthetic.
+        "Natural documentary (recommended)": ("-4%", "+0Hz"),
+        "Warm storytelling": ("-6%", "-1Hz"),
+        "Energetic science explainer": ("-1%", "+0Hz"),
+        "Calm cinematic": ("-8%", "-1Hz"),
     }
 else:
     delivery_settings = {
@@ -972,7 +974,7 @@ if generate:
     narration_path = os.path.join(AUDIO_DIR, "full_narration.mp3")
     status.write(f"### Creating one continuous {language} narration...")
     try:
-        narration_chunks = split_narration_chunks(full_narration, max_chars=280)
+        narration_chunks = split_narration_chunks(full_narration, max_chars=420)
         if not narration_chunks:
             raise RuntimeError("Narration is empty after text preparation.")
         chunk_audio_paths = []
