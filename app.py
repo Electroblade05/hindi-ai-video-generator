@@ -798,6 +798,64 @@ if generate:
     used_stock_asset_ids = set()
     cloudflare_quota_exhausted = False
 
+    def find_stock_image_fallback(query):
+        """Retry image-only stock search with shorter, topic-focused queries."""
+        stop_words = {
+            "vertical", "cinematic", "realistic", "photorealistic", "documentary",
+            "animation", "animated", "visualisation", "visualization", "visual",
+            "shot", "scene", "camera", "movement", "moving", "slowly", "smooth",
+            "dramatic", "lighting", "background", "quality", "resolution", "watermark",
+            "show", "shows", "revealing", "reveal", "transition", "portrait",
+            "wide", "close", "up", "down", "push", "zoom", "pan", "style",
+            "inspired", "scientific", "accurate", "detailed", "render", "rendered",
+            "3d", "4k", "8k", "no", "text", "logo"
+        }
+        words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'-]*", str(query or "").lower())
+        topic_words = []
+        for word in words:
+            if word in stop_words or len(word) < 3 or word.isdigit():
+                continue
+            if word not in topic_words:
+                topic_words.append(word)
+            if len(topic_words) >= 8:
+                break
+
+        variants = []
+        for candidate in (
+            str(query or "").strip(),
+            " ".join(topic_words),
+            " ".join(topic_words[:4]),
+        ):
+            candidate = candidate.strip()
+            if candidate and candidate.lower() not in [v.lower() for v in variants]:
+                variants.append(candidate)
+
+        errors = []
+        for search_query in variants:
+            try:
+                asset = search_all_stock_images(
+                    search_query,
+                    pixabay_api_key=pixabay_api_key,
+                    unsplash_access_key=unsplash_access_key,
+                    pexels_api_key=pexels_api_key,
+                    smithsonian_api_key=smithsonian_api_key,
+                    europeana_api_key=europeana_api_key,
+                    flickr_api_key=flickr_api_key,
+                    flickr_commercial_approved=flickr_commercial_approved,
+                    google_api_key=google_api_key,
+                    google_search_engine_id=google_search_engine_id,
+                    exclude_ids=tuple(sorted(used_stock_asset_ids)),
+                )
+                if asset:
+                    return asset
+            except Exception as error:
+                errors.append(f"{search_query[:55]}: {error}")
+
+        detail = " | ".join(errors[-3:]) or "Providers returned no matching image."
+        raise RuntimeError(
+            f"No stock image found after {len(variants)} query variants. {detail}"
+        )
+
     def render_stock_fallback(query, output_path, clip_duration, label):
         """Find licensed stock media using the original prompt and shorter topic queries."""
         search_errors = []
@@ -1026,19 +1084,7 @@ if generate:
                             "AI image providers are unavailable for this scene. "
                             "Trying the keyless stock-image providers instead."
                         )
-                        stock_asset = search_all_stock_images(
-                            scene["prompt"],
-                            pixabay_api_key=pixabay_api_key,
-                            unsplash_access_key=unsplash_access_key,
-                            pexels_api_key=pexels_api_key,
-                            smithsonian_api_key=smithsonian_api_key,
-                            europeana_api_key=europeana_api_key,
-                            flickr_api_key=flickr_api_key,
-                            flickr_commercial_approved=flickr_commercial_approved,
-                google_api_key=google_api_key,
-                google_search_engine_id=google_search_engine_id,
-                            exclude_ids=tuple(sorted(used_stock_asset_ids)),
-                        )
+                        stock_asset = find_stock_image_fallback(scene["prompt"])
                         if not stock_asset:
                             raise RuntimeError(
                                 "AI image providers failed and no stock image was found. "
