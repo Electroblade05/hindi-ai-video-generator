@@ -701,6 +701,9 @@ def search_all_stock_videos(query, pixabay_api_key=None, pexels_api_key=None,
         ("Coverr", lambda: search_coverr_video(query, coverr_api_key, exclude_ids)),
         ("NASA", lambda: search_nasa_video(query, exclude_ids)),
         ("Wikimedia Commons", lambda: search_wikimedia_video(query, exclude_ids)),
+        # Internet Archive was already implemented above; include it in the
+        # actual video-provider rotation so Hybrid and Stock Media can use it.
+        ("Internet Archive", lambda: search_internet_archive(query, "video", exclude_ids)),
     ]
     errors = []
     for name, search in providers:
