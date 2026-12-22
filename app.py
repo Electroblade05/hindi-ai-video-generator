@@ -799,7 +799,9 @@ if generate:
                 query, pixabay_api_key=pixabay_api_key,
                 unsplash_access_key=unsplash_access_key, pexels_api_key=pexels_api_key,
                 smithsonian_api_key=smithsonian_api_key, europeana_api_key=europeana_api_key,
-                flickr_api_key=flickr_api_key, flickr_commercial_approved=flickr_commercial_approved,\n                google_api_key=google_api_key,\n                google_search_engine_id=google_search_engine_id,
+                flickr_api_key=flickr_api_key, flickr_commercial_approved=flickr_commercial_approved,
+                google_api_key=google_api_key,
+                google_search_engine_id=google_search_engine_id,
                 exclude_ids=tuple(sorted(used_stock_asset_ids)),
             ))
         except Exception as error:
@@ -985,7 +987,9 @@ if generate:
                             smithsonian_api_key=smithsonian_api_key,
                             europeana_api_key=europeana_api_key,
                             flickr_api_key=flickr_api_key,
-                            flickr_commercial_approved=flickr_commercial_approved,\n                google_api_key=google_api_key,\n                google_search_engine_id=google_search_engine_id,
+                            flickr_commercial_approved=flickr_commercial_approved,
+                google_api_key=google_api_key,
+                google_search_engine_id=google_search_engine_id,
                             exclude_ids=tuple(sorted(used_stock_asset_ids)),
                         )
                         if not stock_asset:
@@ -1191,7 +1195,9 @@ if generate:
                         smithsonian_api_key=smithsonian_api_key,
                         europeana_api_key=europeana_api_key,
                         flickr_api_key=flickr_api_key,
-                        flickr_commercial_approved=flickr_commercial_approved,\n                google_api_key=google_api_key,\n                google_search_engine_id=google_search_engine_id,
+                        flickr_commercial_approved=flickr_commercial_approved,
+                google_api_key=google_api_key,
+                google_search_engine_id=google_search_engine_id,
                         exclude_ids=tuple(sorted(used_stock_asset_ids)),
                     )
 
