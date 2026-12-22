@@ -254,6 +254,8 @@ smithsonian_api_key = get_app_secret("SMITHSONIAN_API_KEY")
 europeana_api_key = get_app_secret("EUROPEANA_API_KEY")
 flickr_api_key = get_app_secret("FLICKR_API_KEY")
 flickr_commercial_approved = str(get_app_secret("FLICKR_COMMERCIAL_USE_APPROVED")).lower() in ("1", "true", "yes")
+google_api_key = get_app_secret("GOOGLE_CSE_API_KEY")
+google_search_engine_id = get_app_secret("GOOGLE_CSE_SEARCH_ENGINE_ID")
 
 if production_mode in ("Stock Media (All Providers)", "Hybrid (Automatic Mix)"):
     st.sidebar.info(
@@ -264,8 +266,11 @@ if production_mode in ("Stock Media (All Providers)", "Hybrid (Automatic Mix)"):
     st.sidebar.caption(
         "Optional keys: PIXABAY_API_KEY, PEXELS_API_KEY, COVERR_API_KEY, "
         "UNSPLASH_ACCESS_KEY, SMITHSONIAN_API_KEY, EUROPEANA_API_KEY and FLICKR_API_KEY. "
+        "Google Images also supports existing Programmable Search credentials: "
+        "GOOGLE_CSE_API_KEY and GOOGLE_CSE_SEARCH_ENGINE_ID. "
         "NASA, Wikimedia Commons, Internet Archive and basic Openverse search need no key. "
-        "Flickr stays disabled unless FLICKR_COMMERCIAL_USE_APPROVED=true."
+        "Flickr stays disabled unless FLICKR_COMMERCIAL_USE_APPROVED=true. "
+        "Google results are candidates only: verify the original source licence before publishing."
     )
     st.sidebar.markdown(
         "[Videos by Coverr](https://coverr.co/?utm_source=NovaTrail&utm_medium=referral&utm_campaign=api) · "
@@ -794,7 +799,7 @@ if generate:
                 query, pixabay_api_key=pixabay_api_key,
                 unsplash_access_key=unsplash_access_key, pexels_api_key=pexels_api_key,
                 smithsonian_api_key=smithsonian_api_key, europeana_api_key=europeana_api_key,
-                flickr_api_key=flickr_api_key, flickr_commercial_approved=flickr_commercial_approved,
+                flickr_api_key=flickr_api_key, flickr_commercial_approved=flickr_commercial_approved,\n                google_api_key=google_api_key,\n                google_search_engine_id=google_search_engine_id,
                 exclude_ids=tuple(sorted(used_stock_asset_ids)),
             ))
         except Exception as error:
@@ -980,7 +985,7 @@ if generate:
                             smithsonian_api_key=smithsonian_api_key,
                             europeana_api_key=europeana_api_key,
                             flickr_api_key=flickr_api_key,
-                            flickr_commercial_approved=flickr_commercial_approved,
+                            flickr_commercial_approved=flickr_commercial_approved,\n                google_api_key=google_api_key,\n                google_search_engine_id=google_search_engine_id,
                             exclude_ids=tuple(sorted(used_stock_asset_ids)),
                         )
                         if not stock_asset:
@@ -1107,6 +1112,12 @@ if generate:
                             pixabay_api_key=pixabay_api_key,
                             unsplash_access_key=unsplash_access_key,
                             pexels_api_key=pexels_api_key,
+                            smithsonian_api_key=smithsonian_api_key,
+                            europeana_api_key=europeana_api_key,
+                            flickr_api_key=flickr_api_key,
+                            flickr_commercial_approved=flickr_commercial_approved,
+                            google_api_key=google_api_key,
+                            google_search_engine_id=google_search_engine_id,
                             exclude_ids=tuple(sorted(used_stock_asset_ids)),
                         )
                         if asset:
@@ -1180,7 +1191,7 @@ if generate:
                         smithsonian_api_key=smithsonian_api_key,
                         europeana_api_key=europeana_api_key,
                         flickr_api_key=flickr_api_key,
-                        flickr_commercial_approved=flickr_commercial_approved,
+                        flickr_commercial_approved=flickr_commercial_approved,\n                google_api_key=google_api_key,\n                google_search_engine_id=google_search_engine_id,
                         exclude_ids=tuple(sorted(used_stock_asset_ids)),
                     )
 
