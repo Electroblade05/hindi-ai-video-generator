@@ -580,6 +580,12 @@ _STOCK_QUERY_STOPWORDS = {
     "subject", "object", "objects", "view", "viewpoint", "angle", "angle",
     "establishing", "wide", "closeup", "close-up", "detail", "detailed",
     "visuals", "visualize", "visualise", "showing", "shows", "reveals",
+    # Broad category words are not enough to prove that a clip depicts the
+    # requested subject (e.g. a random planet is not automatically Haumea).
+    "planet", "planets", "space", "universe", "earth", "moon", "moons",
+    "star", "stars", "galaxy", "galaxies", "solar", "system", "science",
+    "scientist", "scientists", "technology", "tech", "digital", "future",
+    "computer", "computers", "robot", "robots", "machine", "machines",
 }
 
 def stock_asset_relevance(query, asset):
