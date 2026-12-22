@@ -862,13 +862,24 @@ def append_attribution_cards(input_path, output_path, assets, seconds_per_card=7
         os.path.join(FONT_DIR, "NotoSansDevanagari-Bold.ttf"),
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ]
-    regular_path = next((p for p in font_candidates if os.path.isfile(p)), None)
-    bold_path = next((p for p in bold_candidates if os.path.isfile(p)), regular_path)
+    def load_font(candidates, size, fallback=None):
+        """Load the first usable font; ignore corrupt/unsupported font files."""
+        for candidate in candidates:
+            if not candidate or not os.path.isfile(candidate):
+                continue
+            try:
+                return ImageFont.truetype(candidate, size)
+            except (OSError, ValueError):
+                continue
+        if fallback is not None:
+            return fallback
+        return ImageFont.load_default()
+
     font_size = max(20, min(34, int(height * 0.019)))
     title_size = max(34, min(58, int(height * 0.035)))
-    regular_font = ImageFont.truetype(regular_path, font_size) if regular_path else ImageFont.load_default()
-    bold_font = ImageFont.truetype(bold_path, font_size) if bold_path else regular_font
-    title_font = ImageFont.truetype(bold_path, title_size) if bold_path else regular_font
+    regular_font = load_font(font_candidates, font_size)
+    bold_font = load_font(bold_candidates, font_size, fallback=regular_font)
+    title_font = load_font(bold_candidates, title_size, fallback=bold_font)
 
     def wrap_pixels(draw, value, font, max_width):
         words = str(value or "").split()
@@ -953,7 +964,7 @@ def append_attribution_cards(input_path, output_path, assets, seconds_per_card=7
                     break
 
             footer = "Attribution details are included here; verify the original licence before publishing."
-            footer_font = ImageFont.truetype(regular_path, max(16, int(font_size * 0.72))) if regular_path else regular_font
+            footer_font = load_font(font_candidates, max(16, int(font_size * 0.72)), fallback=regular_font)
             draw.text((margin_x, height - int(height * 0.07)), footer, font=footer_font, fill=(160, 175, 195))
             card_path = os.path.join(temp_dir, f"credit_{page_number:03d}.png")
             image.save(card_path, format="PNG", optimize=True)
