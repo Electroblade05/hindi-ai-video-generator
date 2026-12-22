@@ -1,6 +1,7 @@
 import os
 import requests
 import time
+import re
 from urllib.parse import quote
 
 IMAGE_API = "https://pixabay.com/api/"
@@ -560,6 +561,46 @@ def search_coverr_video(query, api_key, exclude_ids=None):
     return None
 
 
+
+# Terms that describe visual style or generic footage, not the actual subject.
+_STOCK_QUERY_STOPWORDS = {
+    "vertical", "cinematic", "realistic", "photorealistic", "documentary",
+    "animation", "animated", "visualisation", "visualization", "visual",
+    "shot", "scene", "camera", "movement", "moving", "slowly", "smooth",
+    "dramatic", "lighting", "background", "quality", "resolution", "watermark",
+    "show", "shows", "revealing", "reveal", "transition", "portrait", "wide",
+    "close", "up", "down", "push", "zoom", "pan", "style", "inspired",
+    "scientific", "accurate", "detailed", "render", "rendered", "image",
+    "video", "footage", "stock", "frame", "frames", "shot", "camera",
+    "beautiful", "professional", "high", "definition", "4k", "8k", "1080p",
+    "text", "labels", "label", "logo", "logos", "watermark", "composition",
+    "lighting", "texture", "textures", "color", "colour", "colours", "colors",
+    "environment", "environmental", "atmosphere", "dramatic", "smoothly",
+    "slow", "fast", "gently", "subtle", "subtly", "same", "consistent",
+    "subject", "object", "objects", "view", "viewpoint", "angle", "angle",
+    "establishing", "wide", "closeup", "close-up", "detail", "detailed",
+    "visuals", "visualize", "visualise", "showing", "shows", "reveals",
+}
+
+def stock_asset_relevance(query, asset):
+    """Return a conservative subject-match score; zero means reject the result."""
+    query_words = {
+        word for word in re.findall(r"[a-z0-9]+", str(query or "").lower())
+        if len(word) >= 4 and word not in _STOCK_QUERY_STOPWORDS and not word.isdigit()
+    }
+    metadata = " ".join(str(asset.get(key, "")) for key in ("tags", "title", "description")).lower()
+    asset_words = set(re.findall(r"[a-z0-9]+", metadata))
+    if not query_words or not asset_words:
+        return 0
+    matched = query_words & asset_words
+    # A single distinctive subject word (e.g. Haumea, Voyager, Fortnite)
+    # is enough; shorter/common subjects need a second matching term.
+    if len(matched) >= 2:
+        return len(matched)
+    only_match = next(iter(matched), "")
+    return 1 if len(only_match) >= 6 else 0
+
+
 def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=None,
                             pexels_api_key=None, openverse_enabled=True,
                             smithsonian_api_key=None, europeana_api_key=None,
@@ -589,7 +630,12 @@ def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=Non
         try:
             asset = search()
             if asset:
-                return asset
+                relevance = stock_asset_relevance(query, asset)
+                if relevance > 0:
+                    asset["relevance_score"] = relevance
+                    return asset
+                # Do not accept visually unrelated results just because a provider
+                # returned something. Continue through the remaining providers.
         except Exception as exc:
             errors.append(f"{name}: {exc}")
     if errors:
@@ -766,7 +812,12 @@ def search_all_stock_videos(query, pixabay_api_key=None, pexels_api_key=None,
         try:
             asset = search()
             if asset:
-                return asset
+                relevance = stock_asset_relevance(query, asset)
+                if relevance > 0:
+                    asset["relevance_score"] = relevance
+                    return asset
+                # Do not accept visually unrelated results just because a provider
+                # returned something. Continue through the remaining providers.
         except Exception as exc:
             errors.append(f"{name}: {exc}")
     if errors:
