@@ -626,3 +626,157 @@ def create_thumbnail_from_video(
     if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
         raise RuntimeError("Automatic thumbnail extraction failed.")
     return output_path
+
+
+
+# ============================================================
+# NOVA TRAIL LAB X CHANNEL BRANDING
+# ============================================================
+
+def _escape_filter_path(path):
+    """Escape a filesystem path for an FFmpeg filter argument."""
+    return os.path.abspath(path).replace("\\", "/").replace(":", r"\\:").replace("'", r"\\'")
+
+
+def apply_channel_branding(
+    input_path,
+    output_path,
+    brand_name="NOVA TRAIL LAB X",
+    tagline="EXPLORE • DISCOVER • INNOVATE",
+    watermark=True,
+    intro=True,
+    outro=True,
+):
+    """Apply a consistent channel watermark plus opening/closing title treatments."""
+    if not os.path.isfile(input_path):
+        raise FileNotFoundError(input_path)
+    prepare_output(output_path)
+
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=noprint_wrappers=1:nokey=1", input_path],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
+    )
+    try:
+        duration = max(0.1, float(probe.stdout.strip()))
+    except (TypeError, ValueError):
+        duration = 0.1
+
+    import tempfile
+    temp_paths = []
+    filters = []
+
+    def make_textfile(value):
+        handle = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".txt", delete=False
+        )
+        handle.write(str(value))
+        handle.close()
+        temp_paths.append(handle.name)
+        return _escape_filter_path(handle.name)
+
+    font_candidates = [
+        os.path.join(FONT_DIR, "NotoSansDevanagari-Bold.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    font_path = next((p for p in font_candidates if os.path.isfile(p)), None)
+    font_option = f":fontfile='{_escape_filter_path(font_path)}'" if font_path else ""
+
+    try:
+        if watermark:
+            watermark_file = make_textfile(brand_name)
+            filters.append(
+                "drawtext=textfile='" + watermark_file + "'" + font_option
+                + ":fontcolor=0x65DFFF@0.88:fontsize=h*0.022"
+                + ":box=1:boxcolor=black@0.30:boxborderw=10"
+                + ":x=w-tw-w*0.035:y=h*0.035"
+            )
+
+        if intro:
+            title_file = make_textfile(brand_name)
+            tagline_file = make_textfile(tagline)
+            filters.append(
+                "drawtext=textfile='" + title_file + "'" + font_option
+                + ":fontcolor=white:fontsize=h*0.060:borderw=3:bordercolor=black@0.75"
+                + ":x=(w-tw)/2:y=(h-th)/2-h*0.025"
+                + ":enable='between(t,0,2.8)'"
+            )
+            filters.append(
+                "drawtext=textfile='" + tagline_file + "'" + font_option
+                + ":fontcolor=0x65DFFF:fontsize=h*0.022:borderw=2:bordercolor=black@0.70"
+                + ":x=(w-tw)/2:y=(h+th)/2+h*0.035"
+                + ":enable='between(t,0,2.8)'"
+            )
+
+        if outro:
+            title_file = make_textfile(brand_name)
+            tagline_file = make_textfile("SUBSCRIBE FOR MORE")
+            start = max(0.0, duration - 3.2)
+            filters.append(
+                "drawtext=textfile='" + title_file + "'" + font_option
+                + ":fontcolor=white:fontsize=h*0.052:borderw=3:bordercolor=black@0.75"
+                + ":x=(w-tw)/2:y=(h-th)/2-h*0.025"
+                + f":enable='between(t,{start:.3f},{duration:.3f})'"
+            )
+            filters.append(
+                "drawtext=textfile='" + tagline_file + "'" + font_option
+                + ":fontcolor=0x65DFFF:fontsize=h*0.026:borderw=2:bordercolor=black@0.70"
+                + ":x=(w-tw)/2:y=(h+th)/2+h*0.035"
+                + f":enable='between(t,{start:.3f},{duration:.3f})'"
+            )
+
+        if not filters:
+            import shutil
+            shutil.copy2(input_path, output_path)
+            return output_path
+
+        run_ffmpeg([
+            FFMPEG, "-y", "-i", input_path,
+            "-vf", ",".join(filters),
+            "-map", "0:v:0", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-pix_fmt", "yuv420p", "-c:a", "copy",
+            "-movflags", "+faststart", output_path,
+        ])
+    finally:
+        for path in temp_paths:
+            if os.path.exists(path):
+                os.remove(path)
+
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError("Branded video output is missing or empty.")
+    return output_path
+
+
+def add_thumbnail_branding(image_path, brand_name="NOVA TRAIL LAB X"):
+    """Add a small, consistent cyan brand label to an exported thumbnail."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    if not os.path.isfile(image_path):
+        raise FileNotFoundError(image_path)
+    with Image.open(image_path) as source:
+        image = source.convert("RGBA")
+    width, height = image.size
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    font_candidates = [
+        os.path.join(FONT_DIR, "NotoSansDevanagari-Bold.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    font_path = next((p for p in font_candidates if os.path.isfile(p)), None)
+    font_size = max(14, int(height * 0.027))
+    font = ImageFont.truetype(font_path, font_size) if font_path else ImageFont.load_default()
+    margin = max(8, int(height * 0.025))
+    bbox = draw.textbbox((0, 0), brand_name, font=font)
+    text_width = bbox[2] - bbox[0]
+    text_height = bbox[3] - bbox[1]
+    x = max(margin, width - text_width - margin * 2)
+    y = margin
+    draw.rounded_rectangle(
+        (x - margin // 2, y - margin // 2, x + text_width + margin // 2,
+         y + text_height + margin // 2),
+        radius=max(4, margin // 3), fill=(0, 0, 0, 150),
+    )
+    draw.text((x, y), brand_name, font=font, fill=(101, 223, 255, 245))
+    Image.alpha_composite(image, overlay).convert("RGB").save(image_path, format="PNG", optimize=True)
+    return image_path
