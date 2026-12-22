@@ -465,14 +465,24 @@ def generate_modelscope_image(prompt, output_path, model=None):
 # POLLINATIONS CLASSIC IMAGE GENERATION (KEYLESS, RATE-LIMITED FALLBACK)
 # ============================================================
 
+_POLLINATIONS_NEXT_ALLOWED_AT = 0.0
+
+
 def generate_pollinations_image(prompt, output_path, width, height):
     """Use Pollinations' classic public image endpoint as a keyless fallback.
 
-    The classic endpoint is rate-limited (documented at roughly one image per
-    45 seconds per IP). Respect Retry-After and avoid rapid retry loops.
+    The classic endpoint is rate-limited to roughly one image per 45 seconds
+    per IP. Skip during cooldown rather than blocking a multi-scene render.
     """
+    global _POLLINATIONS_NEXT_ALLOWED_AT
+
     if not prompt or not prompt.strip():
         raise ValueError("Visual prompt is empty.")
+    if time.monotonic() < _POLLINATIONS_NEXT_ALLOWED_AT:
+        raise RuntimeError(
+            "Pollinations keyless endpoint is in its 45-second per-IP cooldown; "
+            "continuing to the next provider."
+        )
 
     url = "https://image.pollinations.ai/prompt/" + quote(prompt.strip()[:1800], safe="")
     params = {
@@ -486,23 +496,20 @@ def generate_pollinations_image(prompt, output_path, width, height):
     try:
         response = requests.get(url, params=params, headers=headers, timeout=(25, 180))
         if response.status_code == 429:
-            retry_after = response.headers.get("Retry-After", "45")
-            try:
-                wait_seconds = max(5, min(int(float(retry_after)), 90))
-            except (TypeError, ValueError):
-                wait_seconds = 45
-            time.sleep(wait_seconds)
-            response = requests.get(url, params=params, headers=headers, timeout=(25, 180))
+            _POLLINATIONS_NEXT_ALLOWED_AT = time.monotonic() + 45
+            raise RuntimeError(
+                "Pollinations keyless image limit reached (about one image per 45 seconds per IP)."
+            )
         response.raise_for_status()
         image_bytes = response.content
         image = Image.open(BytesIO(image_bytes))
         image.verify()
         image = Image.open(BytesIO(image_bytes)).convert("RGB")
         image.save(output_path, format="PNG")
+        _POLLINATIONS_NEXT_ALLOWED_AT = time.monotonic() + 45
         return output_path
     except (requests.RequestException, OSError, UnidentifiedImageError) as error:
         raise RuntimeError(f"Pollinations image generation failed: {error}") from error
-
 
 # ============================================================
 # AI HORDE IMAGE GENERATION (FREE COMMUNITY WORKER POOL)
