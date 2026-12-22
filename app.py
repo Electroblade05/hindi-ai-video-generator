@@ -1248,7 +1248,7 @@ if generate:
                             source_type = 2
 
                     if source_type == 1:
-                        status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — approved upload or AI image...")
+                        status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — checking stock before AI...")
                         if uploaded_image_approved:
                             still_path = image_path
                             create_motion_scene(
@@ -1256,27 +1256,44 @@ if generate:
                                 duration=segment_duration, width=width, height=height,
                                 effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                             )
-                        elif cloudflare_quota_exhausted:
-                            render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                         else:
-                            still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}.png")
+                            stock_rendered = False
                             try:
-                                generate_scene_image(
-                                    mode=image_mode,
-                                    prompt=hybrid_prompt + ", alternate cinematic composition, visual beat " + str(segment_number),
-                                    output_path=still_path, width=width, height=height,
-                                    uploaded_file=None, local_endpoint=local_endpoint,
+                                render_stock_fallback(
+                                    scene["prompt"], segment_path, segment_duration,
+                                    f"scene {number}, segment {segment_number}",
                                 )
-                            except Exception as image_error:
-                                cloudflare_quota_exhausted = True
-                                st.warning("AI image providers are unavailable. Switching remaining Hybrid segments to stock media.")
-                                render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
-                            else:
-                                create_motion_scene(
-                                    image_path=still_path, image_paths=[still_path], output_path=segment_path,
-                                    duration=segment_duration, width=width, height=height,
-                                    effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                                stock_rendered = True
+                            except Exception as stock_error:
+                                st.info(
+                                    f"No suitable stock media for Hybrid segment {segment_number}; "
+                                    "trying AI generation and its backup providers."
                                 )
+                            if not stock_rendered:
+                                still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}.png")
+                                try:
+                                    generate_scene_image(
+                                        mode=image_mode,
+                                        prompt=hybrid_prompt + ", alternate cinematic composition, visual beat " + str(segment_number),
+                                        output_path=still_path, width=width, height=height,
+                                        uploaded_file=None, local_endpoint=local_endpoint,
+                                    )
+                                except Exception as image_error:
+                                    cloudflare_quota_exhausted = True
+                                    st.warning(
+                                        "AI generation and its configured backup providers failed. "
+                                        "Trying the stock-media fallback again."
+                                    )
+                                    render_stock_fallback(
+                                        scene["prompt"], segment_path, segment_duration,
+                                        f"scene {number}, segment {segment_number}",
+                                    )
+                                else:
+                                    create_motion_scene(
+                                        image_path=still_path, image_paths=[still_path], output_path=segment_path,
+                                        duration=segment_duration, width=width, height=height,
+                                        effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                                    )
                     elif source_type == 2:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
                         asset = search_all_stock_images(
