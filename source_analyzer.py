@@ -42,7 +42,7 @@ def youtube_video_id(url):
 def _clean_metadata(value):
     value = html.unescape(str(value or ""))
     value = re.sub(r"<[^>]+>", " ", value)
-    return re.sub(r"\\s+", " ", value).strip()
+    return re.sub(r"\s+", " ", value).strip()
 
 
 def fetch_youtube_metadata(url, video_id=None):
@@ -53,10 +53,10 @@ def fetch_youtube_metadata(url, video_id=None):
     page = response.text[:4_000_000]
     def meta(*names):
         for name in names:
-            pattern = r'<meta[^>]+(?:property|name)=["\\']' + re.escape(name) + r'["\\'][^>]+content=["\\'](.*?)["\\']'
+            pattern = r'<meta[^>]+(?:property|name)=["\']' + re.escape(name) + r'["\'][^>]+content=["\'](.*?)["\']'
             match = re.search(pattern, page, re.I | re.S)
             if not match:
-                pattern = r'<meta[^>]+content=["\\'](.*?)["\\'][^>]+(?:property|name)=["\\']' + re.escape(name) + r'["\\']'
+                pattern = r'<meta[^>]+content=["\'](.*?)["\'][^>]+(?:property|name)=["\']' + re.escape(name) + r'["\']'
                 match = re.search(pattern, page, re.I | re.S)
             if match:
                 return _clean_metadata(match.group(1))
@@ -75,7 +75,7 @@ def fetch_youtube_transcript(url):
         transcript = YouTubeTranscriptApi().fetch(video_id, languages=["en", "hi", "en-US", "hi-IN"])
         snippets = getattr(transcript, "snippets", transcript)
         text = " ".join(str(getattr(item, "text", item.get("text", "") if isinstance(item, dict) else "")) for item in snippets)
-        text = re.sub(r"\\s+", " ", text).strip()
+        text = re.sub(r"\s+", " ", text).strip()
         if len(text) < 80:
             raise RuntimeError("The available transcript is too short to analyse.")
         return text[:24000], video_id
@@ -84,11 +84,11 @@ def fetch_youtube_transcript(url):
 
 
 def split_narration_into_scenes(narration, scene_count):
-    narration = re.sub(r"\\s+", " ", str(narration or "")).strip()
+    narration = re.sub(r"\s+", " ", str(narration or "")).strip()
     if len(narration) < 20:
         raise ValueError("The narration is too short. Add a little more detail.")
     count = max(1, min(int(scene_count), 30))
-    sentences = [p.strip() for p in re.split(r"(?<=[.!?।])\\s+", narration) if p.strip()]
+    sentences = [p.strip() for p in re.split(r"(?<=[.!?।])\s+", narration) if p.strip()]
     if len(narration.split()) < count:
         raise ValueError(f"Your narration has {len(narration.split())} words but you selected {count} scenes. Add more narration or reduce the scene count.")
     if len(sentences) >= count:
@@ -116,7 +116,7 @@ def split_narration_into_scenes(narration, scene_count):
 
 
 def create_visual_scene_plan(narration, visual_direction, language, scene_count, account_id, api_token):
-    narration = re.sub(r"\\s+", " ", str(narration or "")).strip()
+    narration = re.sub(r"\s+", " ", str(narration or "")).strip()
     if len(narration) < 20 or not str(visual_direction or "").strip():
         raise ValueError("Add a complete narration and an overall visual direction.")
     segments = split_narration_into_scenes(narration, scene_count)
@@ -125,10 +125,10 @@ Language: {language}
 Overall visual direction: {visual_direction}
 Each prompt must directly illustrate its segment, maintain consistent art direction, be factually accurate, and contain no text, labels, captions, logos or watermark.
 Return ONLY JSON array objects with key visual_prompt.
-""" + "\\n".join(f"SCENE {i+1}: {s}" for i, s in enumerate(segments))
+""" + "\n".join(f"SCENE {i+1}: {s}" for i, s in enumerate(segments))
     result = _cloudflare_request(TEXT_MODEL, {"messages":[{"role":"system","content":"Return only valid JSON."},{"role":"user","content":prompt}],"max_tokens":3500,"temperature":0.3}, account_id, api_token)
     generated = result.get("response") or result.get("output") or ""
-    match = re.search(r"\\[\\s*\\{.*\\}\\s*\\]", generated, re.S)
+    match = re.search(r"\[\s*\{.*\}\s*\]", generated, re.S)
     if not match: raise RuntimeError("The AI did not return a valid visual scene plan.")
     visuals = json.loads(match.group(0))
     if not isinstance(visuals, list) or len(visuals) != len(segments): raise RuntimeError("The AI returned an unexpected number of visual scenes.")
@@ -140,7 +140,7 @@ def create_scene_plan(url, adaptation, language, scene_count, account_id, api_to
     source_kind = "transcript"
     try:
         transcript, _ = fetch_youtube_transcript(url)
-        source_material = "FULL VIDEO TRANSCRIPT (available captions):\\n" + transcript
+        source_material = "FULL VIDEO TRANSCRIPT (available captions):\n" + transcript
         confidence_note = "Use the transcript as the source of factual details."
     except Exception as transcript_error:
         try:
@@ -152,7 +152,7 @@ def create_scene_plan(url, adaptation, language, scene_count, account_id, api_to
                 f"Transcript status: {str(transcript_error)[:300]} Metadata status: {str(metadata_error)[:300]}"
             ) from metadata_error
         source_kind = "public_metadata_only"
-        source_material = "PUBLIC YOUTUBE METADATA ONLY — NOT A TRANSCRIPT.\\nTitle: " + metadata["title"] + "\\nDescription: " + (metadata["description"] or "(No public description available)")
+        source_material = "PUBLIC YOUTUBE METADATA ONLY — NOT A TRANSCRIPT.\nTitle: " + metadata["title"] + "\nDescription: " + (metadata["description"] or "(No public description available)")
         confidence_note = (
             "IMPORTANT: Full captions were unavailable. Base the video only on the public title/description. "
             "Do not claim to have watched or verified the full source video. Do not invent specific details, quotes, dates or statistics. "
@@ -174,7 +174,7 @@ Source material:
 """
     result = _cloudflare_request(TEXT_MODEL, {"messages":[{"role":"system","content":"Return only valid JSON. Be factual and conservative."},{"role":"user","content":prompt}],"max_tokens":4500,"temperature":0.3}, account_id, api_token)
     generated = result.get("response") or result.get("output") or ""
-    match = re.search(r"\\[\\s*\\{.*\\}\\s*\\]", generated, re.S)
+    match = re.search(r"\[\s*\{.*\}\s*\]", generated, re.S)
     if not match: raise RuntimeError("The AI did not return a valid scene plan. Try again or reduce the scene count.")
     scenes = json.loads(match.group(0))
     if not isinstance(scenes, list) or len(scenes) != int(scene_count): raise RuntimeError("The AI returned an unexpected number of scenes.")
@@ -191,10 +191,10 @@ def assess_uploaded_image(uploaded_file, scene_prompt, narration, account_id, ap
     mime = getattr(uploaded_file, "type", None) or "image/png"
     image_data = "data:" + mime + ";base64," + base64.b64encode(raw).decode("ascii")
     prompt = ("Assess whether this uploaded image is genuinely suitable for this video scene. Compare subject, action, setting and style. Be strict. Return JSON only: "
-              '{"suitable": true or false, "reason": "short explanation"}.\\nScene: ' + scene_prompt[:1200] + "\\nNarration: " + narration[:1200])
+              '{"suitable": true or false, "reason": "short explanation"}.\nScene: ' + scene_prompt[:1200] + "\nNarration: " + narration[:1200])
     result = _cloudflare_request(VISION_MODEL, {"messages":[{"role":"system","content":"You are a careful visual quality reviewer."},{"role":"user","content":prompt}],"image":image_data,"max_tokens":220,"temperature":0.1}, account_id, api_token)
     answer = str(result.get("response") or result.get("description") or result)
-    match = re.search(r"\\{.*?\\}", answer, re.S)
+    match = re.search(r"\{.*?\}", answer, re.S)
     if not match: raise RuntimeError("Image analysis returned an unreadable result: " + answer[:250])
     decision = json.loads(match.group(0))
     return bool(decision.get("suitable",False)), str(decision.get("reason","No reason supplied"))
