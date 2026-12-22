@@ -410,10 +410,10 @@ image_mode = st.sidebar.selectbox(
 )
 
 st.sidebar.caption(
-    "Automatic fallback order: Cloudflare → optional ModelScope API model → "
-    "optional public Stable Diffusion endpoint → keyless stock images/videos. "
-    "Add MODELSCOPE_API_KEY and MODELSCOPE_IMAGE_MODEL in private Streamlit Secrets "
-    "to enable ModelScope. Check the selected model's daily allowance and usage licence."
+    "Cloudflare mode: Cloudflare → optional ModelScope → optional backup Stable Diffusion → stock media. "
+    "Remote mode: your Stable Diffusion endpoint → optional ModelScope → stock media. "
+    "Add MODELSCOPE_API_KEY and MODELSCOPE_IMAGE_MODEL in private Streamlit Secrets to enable ModelScope. "
+    "Check the model's daily allowance and usage licence."
 )
 
 # ============================================================
