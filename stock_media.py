@@ -359,6 +359,58 @@ def search_internet_archive(query, media_type="video", exclude_ids=None):
     return None
 
 
+
+def search_google_licensed_image(query, api_key, search_engine_id, exclude_ids=None):
+    """Search Google Programmable Search image results filtered to commercial-friendly licences.
+
+    Google only supplies candidate image URLs and source pages. The source page's
+    actual licence must still be checked before publishing; a search filter is
+    not a legal guarantee.
+    """
+    if not api_key or not search_engine_id:
+        return None
+    try:
+        response = requests.get(
+            "https://www.googleapis.com/customsearch/v1",
+            params={
+                "key": api_key.strip(),
+                "cx": search_engine_id.strip(),
+                "q": _clean_query(query),
+                "searchType": "image",
+                "safe": "active",
+                "num": 10,
+                "imgSize": "large",
+                # Exclude non-commercial and no-derivatives licences.
+                "rights": "cc_publicdomain,cc_attribute,cc_sharealike",
+            },
+            timeout=35,
+        )
+        response.raise_for_status()
+        items = response.json().get("items", [])
+    except (requests.RequestException, ValueError) as exc:
+        # Missing/invalid Google credentials should not break other providers.
+        raise RuntimeError(f"Google Images search failed: {exc}") from exc
+
+    excluded = {str(x) for x in (exclude_ids or [])}
+    for item in items:
+        image_url = item.get("link")
+        source_url = (item.get("image") or {}).get("contextLink")
+        if not image_url or not source_url or image_url in excluded:
+            continue
+        title = item.get("title") or "Google Images result"
+        return {
+            "url": image_url,
+            "page_url": source_url,
+            "creator": item.get("displayLink") or "Original publisher",
+            "id": "google:" + image_url,
+            "tags": title,
+            "media_type": "image",
+            "provider": "Google Images (licence-filtered discovery)",
+            "licence": "Google usage-rights filter: public domain / attribution / share-alike; verify source",
+            "licence_url": source_url,
+            "attribution": f"{title} — source: {item.get('displayLink', source_url)}; verify original licence and attribution",
+        }
+
 def search_smithsonian_image(query, api_key, exclude_ids=None):
     """Search Smithsonian Open Access; only accept media explicitly marked CC0."""
     if not api_key:
@@ -512,6 +564,7 @@ def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=Non
                             pexels_api_key=None, openverse_enabled=True,
                             smithsonian_api_key=None, europeana_api_key=None,
                             flickr_api_key=None, flickr_commercial_approved=False,
+                            google_api_key=None, google_search_engine_id=None,
                             exclude_ids=None):
     """Try every configured image provider in order; return the first unused match."""
     providers = [
@@ -527,6 +580,9 @@ def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=Non
          if pixabay_api_key else None),
         ("Unsplash", lambda: search_unsplash_image(query, unsplash_access_key, exclude_ids)),
         ("Pexels", lambda: search_pexels_image(query, pexels_api_key, exclude_ids)),
+        ("Google Images", lambda: search_google_licensed_image(
+            query, google_api_key, google_search_engine_id, exclude_ids
+        )),
     ]
     errors = []
     for name, search in providers:
