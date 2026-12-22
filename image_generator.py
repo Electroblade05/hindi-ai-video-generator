@@ -348,6 +348,117 @@ def save_uploaded_image(uploaded_file, output_path):
     return output_path
 
 
+
+# ============================================================
+# MODELSCOPE IMAGE GENERATION (OPTIONAL DAILY-FREE-CREDIT FALLBACK)
+# ============================================================
+
+def generate_modelscope_image(prompt, output_path, model=None):
+    """Generate an image through a configured ModelScope API-Inference model."""
+    api_key = get_secret("MODELSCOPE_API_KEY")
+    selected_model = (model or get_secret("MODELSCOPE_IMAGE_MODEL")).strip()
+
+    if not api_key or not selected_model:
+        raise RuntimeError(
+            "ModelScope fallback is not configured. Add MODELSCOPE_API_KEY and "
+            "MODELSCOPE_IMAGE_MODEL only if your selected model/account is eligible."
+        )
+
+    base_url = "https://api-inference.modelscope.ai"
+    headers = {
+        "Authorization": "Bearer " + api_key,
+        "Content-Type": "application/json",
+    }
+
+    try:
+        response = requests.post(
+            base_url + "/v1/images/generations",
+            headers={
+                **headers,
+                "X-ModelScope-Async-Mode": "true",
+            },
+            json={
+                "model": selected_model,
+                "prompt": prompt.strip()[:4000],
+            },
+            timeout=(20, 90),
+        )
+        if response.status_code == 429:
+            raise RuntimeError(
+                "ModelScope daily/model quota or concurrency limit reached."
+            )
+        response.raise_for_status()
+        task_id = response.json().get("task_id")
+        if not task_id:
+            raise RuntimeError(
+                "ModelScope did not return a task_id: " + response.text[:500]
+            )
+    except requests.RequestException as error:
+        raise RuntimeError(f"ModelScope request failed: {error}") from error
+    except ValueError as error:
+        raise RuntimeError("ModelScope returned invalid JSON.") from error
+
+    task_url = base_url + "/v1/tasks/" + str(task_id)
+    deadline = time.monotonic() + 240
+
+    while time.monotonic() < deadline:
+        try:
+            result_response = requests.get(
+                task_url,
+                headers={
+                    **headers,
+                    "X-ModelScope-Task-Type": "image_generation",
+                },
+                timeout=(15, 45),
+            )
+            if result_response.status_code == 429:
+                time.sleep(5)
+                continue
+            result_response.raise_for_status()
+            result = result_response.json()
+        except (requests.RequestException, ValueError) as error:
+            raise RuntimeError(
+                f"ModelScope task polling failed: {error}"
+            ) from error
+
+        task_status = str(result.get("task_status", "")).upper()
+        if task_status == "SUCCEED":
+            image_urls = result.get("output_images") or []
+            if not image_urls:
+                raise RuntimeError(
+                    "ModelScope task succeeded but returned no output image."
+                )
+            try:
+                image_response = requests.get(
+                    image_urls[0],
+                    timeout=(20, 90),
+                )
+                image_response.raise_for_status()
+                image = Image.open(
+                    BytesIO(image_response.content)
+                ).convert("RGB")
+                image.verify()
+                image = Image.open(
+                    BytesIO(image_response.content)
+                ).convert("RGB")
+                os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+                image.save(output_path, format="PNG")
+                return output_path
+            except (requests.RequestException, OSError, UnidentifiedImageError) as error:
+                raise RuntimeError(
+                    f"Could not download or decode the ModelScope image: {error}"
+                ) from error
+
+        if task_status == "FAILED":
+            raise RuntimeError(
+                "ModelScope image task failed: " + str(result)[:700]
+            )
+
+        time.sleep(4)
+
+    raise RuntimeError("ModelScope image generation timed out after 240 seconds.")
+
+
 # ============================================================
 # UNIVERSAL IMAGE FUNCTION
 # ============================================================
@@ -366,21 +477,72 @@ def generate_scene_image(
         "Cloudflare Workers AI",
         "Free Cloud",
     ):
-        return generate_cloudflare_image(
-            prompt=prompt,
-            output_path=output_path,
-            width=width,
-            height=height,
-            api_token=api_key,
+        failures = []
+        try:
+            return generate_cloudflare_image(
+                prompt=prompt,
+                output_path=output_path,
+                width=width,
+                height=height,
+                api_token=api_key,
+            )
+        except Exception as error:
+            failures.append("Cloudflare: " + str(error))
+
+        # ModelScope is optional: only activated when a token and a text-to-image
+        # API-Inference model ID are configured in the app's private secrets.
+        if get_secret("MODELSCOPE_API_KEY") and get_secret("MODELSCOPE_IMAGE_MODEL"):
+            try:
+                return generate_modelscope_image(
+                    prompt=prompt,
+                    output_path=output_path,
+                )
+            except Exception as error:
+                failures.append("ModelScope: " + str(error))
+
+        # A public Stable Diffusion endpoint can be an additional independent
+        # provider. A phone/PC localhost address is not reachable by hosted apps.
+        if local_endpoint:
+            try:
+                return generate_local_image(
+                    prompt=prompt,
+                    output_path=output_path,
+                    width=width,
+                    height=height,
+                    endpoint=local_endpoint,
+                )
+            except Exception as error:
+                failures.append("Stable Diffusion endpoint: " + str(error))
+
+        raise RuntimeError(
+            "All configured AI image providers failed. The app should now use "
+            "its stock-media fallback where available. " + " | ".join(failures)
         )
 
     elif mode in ("Local AI", "Remote Stable Diffusion API"):
-        return generate_local_image(
-            prompt=prompt,
-            output_path=output_path,
-            width=width,
-            height=height,
-            endpoint=local_endpoint,
+        failures = []
+        try:
+            return generate_local_image(
+                prompt=prompt,
+                output_path=output_path,
+                width=width,
+                height=height,
+                endpoint=local_endpoint,
+            )
+        except Exception as error:
+            failures.append("Stable Diffusion endpoint: " + str(error))
+
+        if get_secret("MODELSCOPE_API_KEY") and get_secret("MODELSCOPE_IMAGE_MODEL"):
+            try:
+                return generate_modelscope_image(
+                    prompt=prompt,
+                    output_path=output_path,
+                )
+            except Exception as error:
+                failures.append("ModelScope: " + str(error))
+
+        raise RuntimeError(
+            "All configured AI image providers failed. " + " | ".join(failures)
         )
 
     elif mode == "Upload Image":
