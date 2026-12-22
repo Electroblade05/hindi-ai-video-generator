@@ -929,29 +929,62 @@ if generate:
                         "subject continues the same action, consistent lighting",
                         "settling final composition, same scene and visual identity",
                     ]
-                    for frame_index, frame_path in enumerate(frame_paths):
-                        status.write(
-                            f"### Scene {number}: Generating animation keyframe {frame_index + 1}/7..."
+                    try:
+                        for frame_index, frame_path in enumerate(frame_paths):
+                            status.write(
+                                f"### Scene {number}: Generating animation keyframe {frame_index + 1}/7..."
+                            )
+                            frame_prompt = (
+                                final_visual_prompt
+                                + ". Sequential animation keyframe " + str(frame_index + 1) + " of 7. "
+                                + "Maintain the same main subject, silhouette, colors, art style, scale, "
+                                + "lighting and background continuity. "
+                                + frame_motion[frame_index]
+                                + ". Change only pose, camera framing or small action details."
+                            )
+                            generate_scene_image(
+                                mode=image_mode,
+                                prompt=frame_prompt,
+                                output_path=frame_path,
+                                width=width,
+                                height=height,
+                                uploaded_file=None,
+                                local_endpoint=local_endpoint,
+                            )
+                    except Exception as ai_error:
+                        status.warning(
+                            "AI image providers are unavailable for this scene. "
+                            "Trying the keyless stock-image providers instead."
                         )
-                        frame_prompt = (
-                            final_visual_prompt
-                            + ". Sequential animation keyframe " + str(frame_index + 1) + " of 7. "
-                            + "Maintain the same main subject, silhouette, colors, art style, scale, "
-                            + "lighting and background continuity. "
-                            + frame_motion[frame_index]
-                            + ". Change only pose, camera framing or small action details."
+                        stock_asset = search_all_stock_images(
+                            scene["prompt"],
+                            pixabay_api_key=pixabay_api_key,
+                            unsplash_access_key=unsplash_access_key,
+                            pexels_api_key=pexels_api_key,
+                            smithsonian_api_key=smithsonian_api_key,
+                            europeana_api_key=europeana_api_key,
+                            flickr_api_key=flickr_api_key,
+                            flickr_commercial_approved=flickr_commercial_approved,
+                            exclude_ids=tuple(sorted(used_stock_asset_ids)),
                         )
-                        generate_scene_image(
-                            mode=image_mode,
-                            prompt=frame_prompt,
-                            output_path=frame_path,
-                            width=width,
-                            height=height,
-                            uploaded_file=None,
-                            local_endpoint=local_endpoint,
+                        if not stock_asset:
+                            raise RuntimeError(
+                                "AI image providers failed and no stock image was found. "
+                                + str(ai_error)
+                            ) from ai_error
+                        if stock_asset.get("id") is not None:
+                            used_stock_asset_ids.add(str(stock_asset["id"]))
+                        stock_attributions.append(stock_asset)
+                        download_stock_media(stock_asset, image_path)
+                        frame_paths = [image_path]
+                        st.info(
+                            f"Scene {number}: continuing with stock image from "
+                            + str(stock_asset.get("provider", "a stock provider"))
+                            + "."
                         )
                     from PIL import Image
-                    Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
+                    if frame_paths[0] != image_path:
+                        Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
             except Exception as error:
                 st.error(
                     f"Scene {number} image generation failed:\n"
@@ -1031,7 +1064,7 @@ if generate:
                                 duration=segment_duration, width=width, height=height,
                                 effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                             )
-                        elif cloudflare_quota_exhausted and image_mode == "Cloudflare Workers AI":
+                        elif cloudflare_quota_exhausted:
                             render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                         else:
                             still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}.png")
@@ -1043,13 +1076,8 @@ if generate:
                                     uploaded_file=None, local_endpoint=local_endpoint,
                                 )
                             except Exception as image_error:
-                                message = str(image_error).lower()
-                                quota_error = ("daily quota" in message or "daily allowance" in message
-                                               or "used up your daily free allocation" in message or "4006" in message)
-                                if image_mode != "Cloudflare Workers AI" or not quota_error:
-                                    raise
                                 cloudflare_quota_exhausted = True
-                                st.warning("Cloudflare's daily AI allocation is exhausted. Switching remaining Hybrid segments to stock media.")
+                                st.warning("AI image providers are unavailable. Switching remaining Hybrid segments to stock media.")
                                 render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                             else:
                                 create_motion_scene(
@@ -1058,7 +1086,6 @@ if generate:
                                     effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                                 )
                     elif source_type == 2:
-                        status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
                         asset = search_all_stock_images(
                             scene["prompt"] + " photography",
@@ -1086,7 +1113,7 @@ if generate:
                                     duration=segment_duration, width=width, height=height,
                                     effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                                 )
-                            elif cloudflare_quota_exhausted and image_mode == "Cloudflare Workers AI":
+                            elif cloudflare_quota_exhausted:
                                 render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                             else:
                                 still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_fallback.png")
@@ -1098,13 +1125,8 @@ if generate:
                                         uploaded_file=None, local_endpoint=local_endpoint,
                                     )
                                 except Exception as image_error:
-                                    message = str(image_error).lower()
-                                    quota_error = ("daily quota" in message or "daily allowance" in message
-                                                   or "used up your daily free allocation" in message or "4006" in message)
-                                    if image_mode != "Cloudflare Workers AI" or not quota_error:
-                                        raise
                                     cloudflare_quota_exhausted = True
-                                    st.warning("Cloudflare's daily AI allocation is exhausted. Switching remaining Hybrid segments to stock media.")
+                                    st.warning("AI image providers are unavailable. Switching remaining Hybrid segments to stock media.")
                                     render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                                 else:
                                     create_motion_scene(
@@ -1189,7 +1211,7 @@ if generate:
                             effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                         )
                 else:
-                    if cloudflare_quota_exhausted and image_mode == "Cloudflare Workers AI":
+                    if cloudflare_quota_exhausted:
                         render_stock_fallback(scene["prompt"], scene_video, duration, f"scene {number}")
                     else:
                         status.write(f"### Scene {number}: No stock result; trying AI visual fallback...")
@@ -1201,13 +1223,8 @@ if generate:
                                 uploaded_file=None, local_endpoint=local_endpoint,
                             )
                         except Exception as image_error:
-                            message = str(image_error).lower()
-                            quota_error = ("daily quota" in message or "daily allowance" in message
-                                           or "used up your daily free allocation" in message or "4006" in message)
-                            if image_mode != "Cloudflare Workers AI" or not quota_error:
-                                raise
                             cloudflare_quota_exhausted = True
-                            st.warning("Cloudflare's daily AI allocation is exhausted. Trying stock-only fallbacks for remaining scenes.")
+                            st.warning("AI image providers are unavailable. Trying stock-only fallbacks for remaining scenes.")
                             render_stock_fallback(scene["prompt"], scene_video, duration, f"scene {number}")
                         else:
                             create_motion_scene(
