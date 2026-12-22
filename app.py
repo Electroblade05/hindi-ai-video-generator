@@ -339,12 +339,22 @@ delivery_preset = st.sidebar.selectbox(
     ),
 )
 
-delivery_settings = {
-    "Natural documentary (recommended)": ("-5%", "+0Hz"),
-    "Warm storytelling": ("-8%", "-1Hz"),
-    "Energetic science explainer": ("+0%", "+1Hz"),
-    "Calm cinematic": ("-12%", "-2Hz"),
-}
+# Slightly slower pacing and a restrained lower pitch help the Hindi
+# male neural voice sound steadier and clearer without making it unnaturally deep.
+if voice_option == "Male (Hindi)":
+    delivery_settings = {
+        "Natural documentary (recommended)": ("-7%", "-1Hz"),
+        "Warm storytelling": ("-9%", "-2Hz"),
+        "Energetic science explainer": ("-3%", "+0Hz"),
+        "Calm cinematic": ("-12%", "-3Hz"),
+    }
+else:
+    delivery_settings = {
+        "Natural documentary (recommended)": ("-5%", "+0Hz"),
+        "Warm storytelling": ("-8%", "-1Hz"),
+        "Energetic science explainer": ("+0%", "+1Hz"),
+        "Calm cinematic": ("-12%", "-2Hz"),
+    }
 
 if delivery_preset == "Custom":
     speech_rate = st.sidebar.select_slider(
