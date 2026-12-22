@@ -426,7 +426,7 @@ local_endpoint = ""
 if image_mode == "Remote Stable Diffusion API":
 
     local_endpoint = st.sidebar.text_input(
-        "Public Stable Diffusion API URL",
+        "Primary Stable Diffusion API URL",
         value="",
         placeholder="https://your-public-api.example.com",
         help="Use a publicly reachable HTTPS URL. localhost and 127.0.0.1 will not work from hosted Streamlit.",
@@ -434,8 +434,16 @@ if image_mode == "Remote Stable Diffusion API":
 
     st.sidebar.info(
         "A hosted Streamlit app cannot reach Stable Diffusion running only on your phone or PC. "
-        "Expose the API securely through a public HTTPS tunnel, or choose Cloudflare Workers AI."
+        "Expose the API securely through a public HTTPS endpoint."
     )
+
+else:
+    local_endpoint = st.sidebar.text_input(
+        "Backup Stable Diffusion API URL (optional)",
+        value="",
+        placeholder="https://your-backup-api.example.com",
+        help="Used only if Cloudflare and an enabled ModelScope API model fail. Must be publicly reachable over HTTPS.",
+    ).strip()
 
 
 # ============================================================
