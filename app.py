@@ -15,7 +15,7 @@ from config import (
     FINAL_DIR,
 )
 
-from tts import generate_voice
+from tts import generate_voice, split_narration_chunks
 
 from image_generator import generate_scene_image
 
@@ -962,13 +962,32 @@ if generate:
     narration_path = os.path.join(AUDIO_DIR, "full_narration.mp3")
     status.write(f"### Creating one continuous {language} narration...")
     try:
-        generate_voice(
-            text=full_narration,
-            output_path=narration_path,
-            voice=selected_voice,
-            rate=speech_rate,
-            pitch=voice_pitch,
-        )
+        narration_chunks = split_narration_chunks(full_narration, max_chars=280)
+        if not narration_chunks:
+            raise RuntimeError("Narration is empty after text preparation.")
+        chunk_audio_paths = []
+        chunk_progress = status.progress(0, text="Preparing narration chunks...")
+        for chunk_index, narration_chunk in enumerate(narration_chunks):
+            chunk_path = os.path.join(
+                AUDIO_DIR, f"full_narration_chunk_{chunk_index + 1:03d}.mp3"
+            )
+            generate_voice(
+                text=narration_chunk,
+                output_path=chunk_path,
+                voice=selected_voice,
+                rate=speech_rate,
+                pitch=voice_pitch,
+            )
+            chunk_audio_paths.append(chunk_path)
+            chunk_progress.progress(
+                (chunk_index + 1) / len(narration_chunks),
+                text=f"Generated narration chunk {chunk_index + 1}/{len(narration_chunks)}",
+            )
+        if len(chunk_audio_paths) == 1:
+            import shutil
+            shutil.copy2(chunk_audio_paths[0], narration_path)
+        else:
+            concatenate_audio(audio_paths=chunk_audio_paths, output_path=narration_path)
         total_narration_duration = get_media_duration(narration_path)
         if total_narration_duration <= 0:
             raise RuntimeError("Could not determine the full narration duration.")
