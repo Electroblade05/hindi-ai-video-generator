@@ -46,6 +46,8 @@ from renderer import (
     loop_video_to_duration,
     create_thumbnail_from_video,
     create_thumbnail_from_image,
+    apply_channel_branding,
+    add_thumbnail_branding,
 )
 
 from stock_media import (search_pixabay, search_all_stock_images, search_all_stock_videos, download_stock_media)
@@ -356,6 +358,24 @@ else:
 caption_enabled = st.sidebar.checkbox(
     "Enable captions",
     value=True,
+)
+
+# ============================================================
+# NOVA TRAIL LAB X BRANDING
+# ============================================================
+
+st.sidebar.markdown("---")
+st.sidebar.header("🚀 NOVA TRAIL LAB X Branding")
+branding_enabled = st.sidebar.checkbox("Enable channel branding", value=True)
+brand_watermark = st.sidebar.checkbox("Add video watermark", value=True, disabled=not branding_enabled)
+brand_intro = st.sidebar.checkbox("Add branded opening", value=True, disabled=not branding_enabled)
+brand_outro = st.sidebar.checkbox("Add branded ending", value=True, disabled=not branding_enabled)
+brand_thumbnail = st.sidebar.checkbox("Brand generated thumbnails", value=True, disabled=not branding_enabled)
+brand_tagline = st.sidebar.text_input(
+    "Brand tagline",
+    value="EXPLORE • DISCOVER • INNOVATE",
+    max_chars=60,
+    disabled=not branding_enabled,
 )
 
 
@@ -1296,6 +1316,30 @@ if generate:
         final_video = captioned_video
 
     # ========================================================
+    # NOVA TRAIL LAB X BRANDING
+    # ========================================================
+
+    if branding_enabled and (brand_watermark or brand_intro or brand_outro):
+        status.write("### ✨ Applying NOVA TRAIL LAB X branding...")
+        branded_video = os.path.join(FINAL_DIR, "novatrail_branded_video.mp4")
+        try:
+            apply_channel_branding(
+                input_path=final_video,
+                output_path=branded_video,
+                brand_name="NOVA TRAIL LAB X",
+                tagline=brand_tagline,
+                watermark=brand_watermark,
+                intro=brand_intro,
+                outro=brand_outro,
+            )
+            final_video = branded_video
+        except Exception as error:
+            st.warning(
+                "Video branding could not be applied. Your unbranded video is still available. "
+                + str(error)
+            )
+
+    # ========================================================
     # COMPLETE
     # ========================================================
 
@@ -1350,7 +1394,9 @@ if generate:
                 height=height,
                 title=thumbnail_title,
             )
-            thumbnail_outputs.append(("Automatic thumbnail", automatic_thumbnail))
+            if branding_enabled and brand_thumbnail:
+            add_thumbnail_branding(automatic_thumbnail, "NOVA TRAIL LAB X")
+        thumbnail_outputs.append(("Automatic thumbnail", automatic_thumbnail))
         except Exception as error:
             st.warning(f"Automatic thumbnail could not be created: {error}")
 
@@ -1385,6 +1431,8 @@ if generate:
                 height=height,
                 title=thumbnail_title,
             )
+            if branding_enabled and brand_thumbnail:
+                add_thumbnail_branding(ai_thumbnail, "NOVA TRAIL LAB X")
             thumbnail_outputs.append(("AI-generated thumbnail", ai_thumbnail))
         except Exception as error:
             st.warning(
