@@ -1080,26 +1080,45 @@ if generate:
                                 local_endpoint=local_endpoint,
                             )
                     except Exception as ai_error:
-                        status.warning(
-                            "AI image providers are unavailable for this scene. "
-                            "Trying the keyless stock-image providers instead."
-                        )
-                        stock_asset = find_stock_image_fallback(scene["prompt"])
-                        if not stock_asset:
-                            raise RuntimeError(
-                                "AI image providers failed and no stock image was found. "
-                                + str(ai_error)
-                            ) from ai_error
-                        if stock_asset.get("id") is not None:
-                            used_stock_asset_ids.add(str(stock_asset["id"]))
-                        stock_attributions.append(stock_asset)
-                        download_stock_media(stock_asset, image_path)
-                        frame_paths = [image_path]
-                        st.info(
-                            f"Scene {number}: continuing with stock image from "
-                            + str(stock_asset.get("provider", "a stock provider"))
-                            + "."
-                        )
+                        # Keep any valid keyframes already generated. A rate-limited
+                        # provider should not force the whole scene to be discarded.
+                        generated_frames = [
+                            path for path in frame_paths
+                            if os.path.isfile(path) and os.path.getsize(path) > 0
+                        ]
+                        if generated_frames:
+                            first_generated = generated_frames[0]
+                            frame_paths = [
+                                path if os.path.isfile(path) and os.path.getsize(path) > 0
+                                else first_generated
+                                for path in frame_paths
+                            ]
+                            status.warning(
+                                "An AI provider reached its rate limit during keyframe generation. "
+                                "Keeping the generated frame and reusing it for the remaining motion."
+                            )
+                        else:
+                            status.warning(
+                                "AI image providers are unavailable for this scene. "
+                                "Trying the keyless stock-image providers instead."
+                            )
+                            try:
+                                stock_asset = find_stock_image_fallback(scene["prompt"])
+                            except Exception as stock_error:
+                                raise RuntimeError(
+                                    f"AI image providers failed: {ai_error}; "
+                                    f"stock-image fallback failed: {stock_error}"
+                                ) from stock_error
+                            if stock_asset.get("id") is not None:
+                                used_stock_asset_ids.add(str(stock_asset["id"]))
+                            stock_attributions.append(stock_asset)
+                            download_stock_media(stock_asset, image_path)
+                            frame_paths = [image_path]
+                            st.info(
+                                f"Scene {number}: continuing with stock image from "
+                                + str(stock_asset.get("provider", "a stock provider"))
+                                + "."
+                            )
                     from PIL import Image
                     Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
             except Exception as error:
