@@ -1,5 +1,6 @@
 import os
 import requests
+import time
 from urllib.parse import quote
 
 IMAGE_API = "https://pixabay.com/api/"
@@ -254,16 +255,31 @@ def _rights_are_commercially_usable(rights):
     return any(term in value for term in allowed)
 
 
+_OPENVERSE_COOLDOWN_UNTIL = 0.0
+
+
 def search_openverse_image(query, exclude_ids=None):
-    """Search openly licensed images; anonymous access is available within rate limits."""
+    """Search openly licensed images; temporarily skip the provider after rate limiting."""
+    global _OPENVERSE_COOLDOWN_UNTIL
+    if time.monotonic() < _OPENVERSE_COOLDOWN_UNTIL:
+        return None
     try:
         response = requests.get(
             OPENVERSE_IMAGE_API,
-            params={"q": _clean_query(query), "page_size": 30,
+            params={"q": _clean_query(query), "page_size": 15,
                     "license": "cc0,by,by-sa", "mature": "false"},
-            timeout=45,
+            timeout=30,
             headers={"User-Agent": "NovaTrailVideoGenerator/1.0 (educational video app)"},
         )
+        if response.status_code == 429:
+            # Respect Retry-After when supplied; otherwise pause this provider for 15 minutes.
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                cooldown = max(60, min(int(retry_after), 3600))
+            except (TypeError, ValueError):
+                cooldown = 900
+            _OPENVERSE_COOLDOWN_UNTIL = time.monotonic() + cooldown
+            return None
         response.raise_for_status()
         results = response.json().get("results", [])
     except (requests.RequestException, ValueError) as exc:
