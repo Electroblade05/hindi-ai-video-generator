@@ -424,9 +424,12 @@ def loop_video_to_duration(input_path, output_path, duration, width=1080, height
     if not os.path.isfile(input_path):
         raise FileNotFoundError(input_path)
     prepare_output(output_path)
+    # Preserve the entire stock-video frame instead of center-cropping it.
+    # Letterbox/pillarbox areas are filled with black where aspect ratios differ.
     video_filter = (
-        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-        f"crop={width}:{height},fps={fps},setsar=1,format=yuv420p"
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
+        f"fps={fps},setsar=1,format=yuv420p"
     )
     run_ffmpeg([
         FFMPEG, "-y",
