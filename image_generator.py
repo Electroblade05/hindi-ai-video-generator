@@ -495,7 +495,7 @@ def generate_pollinations_image(prompt, output_path, width, height):
             response = requests.get(url, params=params, headers=headers, timeout=(25, 180))
         response.raise_for_status()
         image_bytes = response.content
-        image = Image.open(BytesIO(image_bytes)).convert("RGB")
+        image = Image.open(BytesIO(image_bytes))
         image.verify()
         image = Image.open(BytesIO(image_bytes)).convert("RGB")
         image.save(output_path, format="PNG")
