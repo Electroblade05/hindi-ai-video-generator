@@ -3,6 +3,7 @@ import os
 import base64
 import random
 import time
+from urllib.parse import quote
 from io import BytesIO
 from pathlib import Path
 
@@ -461,6 +462,49 @@ def generate_modelscope_image(prompt, output_path, model=None):
 
 
 # ============================================================
+# POLLINATIONS CLASSIC IMAGE GENERATION (KEYLESS, RATE-LIMITED FALLBACK)
+# ============================================================
+
+def generate_pollinations_image(prompt, output_path, width, height):
+    """Use Pollinations' classic public image endpoint as a keyless fallback.
+
+    The classic endpoint is rate-limited (documented at roughly one image per
+    45 seconds per IP). Respect Retry-After and avoid rapid retry loops.
+    """
+    if not prompt or not prompt.strip():
+        raise ValueError("Visual prompt is empty.")
+
+    url = "https://image.pollinations.ai/prompt/" + quote(prompt.strip()[:1800], safe="")
+    params = {
+        "width": max(256, min(int(width), 1024)),
+        "height": max(256, min(int(height), 1024)),
+        "nologo": "true",
+    }
+    headers = {"User-Agent": "NovaTrailVideoGenerator/1.0"}
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+
+    try:
+        response = requests.get(url, params=params, headers=headers, timeout=(25, 180))
+        if response.status_code == 429:
+            retry_after = response.headers.get("Retry-After", "45")
+            try:
+                wait_seconds = max(5, min(int(float(retry_after)), 90))
+            except (TypeError, ValueError):
+                wait_seconds = 45
+            time.sleep(wait_seconds)
+            response = requests.get(url, params=params, headers=headers, timeout=(25, 180))
+        response.raise_for_status()
+        image_bytes = response.content
+        image = Image.open(BytesIO(image_bytes)).convert("RGB")
+        image.verify()
+        image = Image.open(BytesIO(image_bytes)).convert("RGB")
+        image.save(output_path, format="PNG")
+        return output_path
+    except (requests.RequestException, OSError, UnidentifiedImageError) as error:
+        raise RuntimeError(f"Pollinations image generation failed: {error}") from error
+
+
+# ============================================================
 # AI HORDE IMAGE GENERATION (FREE COMMUNITY WORKER POOL)
 # ============================================================
 
@@ -635,6 +679,19 @@ def generate_scene_image(
             except Exception as error:
                 failures.append("ModelScope: " + str(error))
 
+        # Pollinations Classic is a keyless, rate-limited fallback.
+        # It is attempted before AI Horde, whose anonymous endpoint may reject
+        # requests with HTTP 403 depending on current access policy.
+        try:
+            return generate_pollinations_image(
+                prompt=prompt,
+                output_path=output_path,
+                width=width,
+                height=height,
+            )
+        except Exception as error:
+            failures.append("Pollinations: " + str(error))
+
         # AI Horde is a free community worker pool. Anonymous access is
         # supported, but its queue priority and generation time are variable.
         try:
@@ -687,6 +744,16 @@ def generate_scene_image(
                 )
             except Exception as error:
                 failures.append("ModelScope: " + str(error))
+
+        try:
+            return generate_pollinations_image(
+                prompt=prompt,
+                output_path=output_path,
+                width=width,
+                height=height,
+            )
+        except Exception as error:
+            failures.append("Pollinations: " + str(error))
 
         try:
             return generate_ai_horde_image(
