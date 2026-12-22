@@ -480,7 +480,7 @@ st.subheader("🔗 Optional YouTube source")
 source_url = st.text_input(
     "Paste a YouTube video URL (optional)",
     placeholder="https://www.youtube.com/watch?v=...",
-    help="If provided, the app analyses accessible captions and creates a fresh narration and visual plan. It does not download or copy the source video.",
+    help="If provided, the app analyses available source information and creates a fresh narration and visual plan. It does not download or copy the source video.",
 )
 source_adaptation = st.selectbox(
     "How should the new video use the source?",
@@ -591,7 +591,7 @@ if generate:
 
     if source_url.strip():
         try:
-            st.info("Analysing YouTube captions and building the visual plan...")
+            st.info("Trying YouTube captions first; if unavailable, using public video metadata...")
             planned_scenes, source_video_id = create_scene_plan(
                 url=source_url.strip(),
                 adaptation=source_adaptation,
