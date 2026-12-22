@@ -638,6 +638,52 @@ def _escape_filter_path(path):
     return os.path.abspath(path).replace("\\", "/").replace(":", r"\\:").replace("'", r"\\'")
 
 
+def _create_animated_novatrail_logo(frame_dir, size=360, fps=24, duration=3.0):
+    """Render transparent animated electric-orbit logo frames with Pillow."""
+    import math
+    from PIL import Image, ImageDraw, ImageFilter
+
+    os.makedirs(frame_dir, exist_ok=True)
+    total_frames = max(1, int(fps * duration))
+    center = size // 2
+    for frame in range(total_frames):
+        phase = frame / total_frames
+        image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        d = ImageDraw.Draw(image)
+        pulse = 0.88 + 0.12 * math.sin(phase * math.tau * 2)
+        radius = int(size * (0.34 + 0.012 * math.sin(phase * math.tau)))
+        line = max(3, int(size * 0.018))
+        bbox = (center-radius, center-radius, center+radius, center+radius)
+        start_angle = -90 + phase * 360
+        gd.arc(bbox, start=start_angle, end=start_angle + 285, fill=(30, 190, 255, 210), width=line * 4)
+        gd.ellipse((center-radius-line, center-radius-line, center+radius+line, center+radius+line),
+                   outline=(20, 130, 255, 110), width=line * 2)
+        # A sharp, angular electric N mark.
+        s = size
+        points = [
+            (int(s*.35), int(s*.68)), (int(s*.48), int(s*.28)),
+            (int(s*.56), int(s*.28)), (int(s*.48), int(s*.49)),
+            (int(s*.66), int(s*.49)), (int(s*.43), int(s*.75)),
+            (int(s*.49), int(s*.56)), (int(s*.34), int(s*.56)),
+        ]
+        gd.polygon(points, fill=(0, 185, 255, 235))
+        glow = glow.filter(ImageFilter.GaussianBlur(max(4, int(size*.035))))
+        image = Image.alpha_composite(image, glow)
+        d = ImageDraw.Draw(image)
+        d.arc(bbox, start=start_angle, end=start_angle + 285,
+              fill=(120, 235, 255, int(220*pulse)), width=line)
+        d.polygon(points, fill=(225, 250, 255, 255))
+        # Orbiting energy nodes.
+        for orbit, speed, dot in ((radius, 1.0, line*1.4), (int(radius*.82), -1.35, line)):
+            angle = math.radians(phase * 360 * speed - 90)
+            px = center + int(orbit * math.cos(angle))
+            py = center + int(orbit * math.sin(angle))
+            d.ellipse((px-dot, py-dot, px+dot, py+dot), fill=(125, 235, 255, 245))
+        image.save(os.path.join(frame_dir, f"frame_{frame:03d}.png"), optimize=True)
+
+
 def apply_channel_branding(
     input_path,
     output_path,
@@ -647,7 +693,7 @@ def apply_channel_branding(
     intro=True,
     outro=True,
 ):
-    """Apply a consistent channel watermark plus opening/closing title treatments."""
+    """Apply an animated electric-orbit emblem, brand titles, watermark and outro."""
     if not os.path.isfile(input_path):
         raise FileNotFoundError(input_path)
     prepare_output(output_path)
@@ -665,22 +711,19 @@ def apply_channel_branding(
     import tempfile
     temp_paths = []
     filters = []
-
-    def make_textfile(value):
-        handle = tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", suffix=".txt", delete=False
-        )
-        handle.write(str(value))
-        handle.close()
-        temp_paths.append(handle.name)
-        return _escape_filter_path(handle.name)
-
     font_candidates = [
         os.path.join(FONT_DIR, "NotoSansDevanagari-Bold.ttf"),
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ]
     font_path = next((p for p in font_candidates if os.path.isfile(p)), None)
     font_option = f":fontfile='{_escape_filter_path(font_path)}'" if font_path else ""
+
+    def make_textfile(value):
+        handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".txt", delete=False)
+        handle.write(str(value))
+        handle.close()
+        temp_paths.append(handle.name)
+        return _escape_filter_path(handle.name)
 
     try:
         if watermark:
@@ -693,60 +736,78 @@ def apply_channel_branding(
             )
 
         if intro:
-            title_file = make_textfile(brand_name)
             tagline_file = make_textfile(tagline)
-            filters.append(
-                "drawtext=textfile='" + title_file + "'" + font_option
-                + ":fontcolor=white:fontsize=h*0.060:borderw=3:bordercolor=black@0.75"
-                + ":x=(w-tw)/2:y=(h-th)/2-h*0.025"
-                + ":enable='between(t,0,2.8)'"
-            )
-            filters.append(
+            filters.extend([
+                "drawtext=text='" + brand_name.replace("'", r"\'") + "'" + font_option
+                + ":fontcolor=white:fontsize=h*0.052:borderw=3:bordercolor=black@0.75"
+                + ":x=(w-tw)/2:y=h*0.70"
+                + ":alpha='if(lt(t,0.35),t/0.35,if(lt(t,2.55),1,(3-t)/0.45))'"
+                + ":enable='between(t,0,3)'",
                 "drawtext=textfile='" + tagline_file + "'" + font_option
-                + ":fontcolor=0x65DFFF:fontsize=h*0.022:borderw=2:bordercolor=black@0.70"
-                + ":x=(w-tw)/2:y=(h+th)/2+h*0.035"
-                + ":enable='between(t,0,2.8)'"
-            )
+                + ":fontcolor=0x65DFFF:fontsize=h*0.021:borderw=2:bordercolor=black@0.70"
+                + ":x=(w-tw)/2:y=h*0.79"
+                + ":alpha='if(lt(t,0.65),(t-0.35)/0.30,if(lt(t,2.55),1,(3-t)/0.45))'"
+                + ":enable='between(t,0.35,3)'",
+            ])
 
         if outro:
             title_file = make_textfile(brand_name)
-            tagline_file = make_textfile("SUBSCRIBE FOR MORE")
+            outro_file = make_textfile("SUBSCRIBE FOR MORE")
             start = max(0.0, duration - 3.2)
-            filters.append(
+            filters.extend([
                 "drawtext=textfile='" + title_file + "'" + font_option
                 + ":fontcolor=white:fontsize=h*0.052:borderw=3:bordercolor=black@0.75"
                 + ":x=(w-tw)/2:y=(h-th)/2-h*0.025"
-                + f":enable='between(t,{start:.3f},{duration:.3f})'"
-            )
-            filters.append(
-                "drawtext=textfile='" + tagline_file + "'" + font_option
+                + f":enable='between(t,{start:.3f},{duration:.3f})'",
+                "drawtext=textfile='" + outro_file + "'" + font_option
                 + ":fontcolor=0x65DFFF:fontsize=h*0.026:borderw=2:bordercolor=black@0.70"
                 + ":x=(w-tw)/2:y=(h+th)/2+h*0.035"
-                + f":enable='between(t,{start:.3f},{duration:.3f})'"
+                + f":enable='between(t,{start:.3f},{duration:.3f})'",
+            ])
+
+        if intro:
+            frame_dir = tempfile.mkdtemp(prefix="novatrail_logo_")
+            temp_paths.append(frame_dir)
+            _create_animated_novatrail_logo(frame_dir, size=360, fps=24, duration=3.0)
+            pattern = os.path.join(frame_dir, "frame_%03d.png")
+            filter_chain = (
+                "[0:v]format=rgba[logo];"
+                "[1:v][logo]overlay=x=(W-w)/2:y=H*0.13:eof_action=pass:format=auto[branded]"
+                + (";[branded]" + ",".join(filters) + "[vout]" if filters else ";[branded]null[vout]")
             )
-
-        if not filters:
-            import shutil
-            shutil.copy2(input_path, output_path)
-            return output_path
-
-        run_ffmpeg([
-            FFMPEG, "-y", "-i", input_path,
-            "-vf", ",".join(filters),
-            "-map", "0:v:0", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-            "-pix_fmt", "yuv420p", "-c:a", "copy",
-            "-movflags", "+faststart", output_path,
-        ])
+            command = [
+                FFMPEG, "-y", "-framerate", "24", "-start_number", "0",
+                "-i", pattern, "-i", input_path,
+                "-filter_complex", filter_chain,
+                "-map", "[vout]", "-map", "1:a?",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest",
+                "-movflags", "+faststart", output_path,
+            ]
+        else:
+            if not filters:
+                import shutil
+                shutil.copy2(input_path, output_path)
+                return output_path
+            command = [
+                FFMPEG, "-y", "-i", input_path, "-vf", ",".join(filters),
+                "-map", "0:v:0", "-map", "0:a?",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                "-pix_fmt", "yuv420p", "-c:a", "copy",
+                "-movflags", "+faststart", output_path,
+            ]
+        run_ffmpeg(command)
     finally:
         for path in temp_paths:
-            if os.path.exists(path):
+            if os.path.isdir(path):
+                import shutil
+                shutil.rmtree(path, ignore_errors=True)
+            elif os.path.exists(path):
                 os.remove(path)
 
     if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
         raise RuntimeError("Branded video output is missing or empty.")
     return output_path
-
 
 def add_thumbnail_branding(image_path, brand_name="NOVA TRAIL LAB X"):
     """Add a small, consistent cyan brand label to an exported thumbnail."""
