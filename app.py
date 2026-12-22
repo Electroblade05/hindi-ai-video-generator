@@ -409,6 +409,13 @@ image_mode = st.sidebar.selectbox(
     ],
 )
 
+st.sidebar.caption(
+    "Automatic fallback order: Cloudflare → optional ModelScope API model → "
+    "optional public Stable Diffusion endpoint → keyless stock images/videos. "
+    "Add MODELSCOPE_API_KEY and MODELSCOPE_IMAGE_MODEL in private Streamlit Secrets "
+    "to enable ModelScope. Check the selected model's daily allowance and usage licence."
+)
+
 # ============================================================
 # LOCAL IMAGE SERVER
 # ============================================================
@@ -983,8 +990,7 @@ if generate:
                             + "."
                         )
                     from PIL import Image
-                    if frame_paths[0] != image_path:
-                        Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
+                    Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
             except Exception as error:
                 st.error(
                     f"Scene {number} image generation failed:\n"
