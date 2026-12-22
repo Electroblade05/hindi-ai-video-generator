@@ -1395,8 +1395,8 @@ if generate:
                 title=thumbnail_title,
             )
             if branding_enabled and brand_thumbnail:
-            add_thumbnail_branding(automatic_thumbnail, "NOVA TRAIL LAB X")
-        thumbnail_outputs.append(("Automatic thumbnail", automatic_thumbnail))
+                add_thumbnail_branding(automatic_thumbnail, "NOVA TRAIL LAB X")
+            thumbnail_outputs.append(("Automatic thumbnail", automatic_thumbnail))
         except Exception as error:
             st.warning(f"Automatic thumbnail could not be created: {error}")
 
