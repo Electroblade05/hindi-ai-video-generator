@@ -1077,6 +1077,7 @@ if generate:
                 if use_uploaded_image:
                     pass
                 else:
+                    stock_image_used = False
                     # STOCK-FIRST: search for a scene-relevant stock image before
                     # contacting any AI image-generation provider.
                     stock_asset = None
@@ -1095,6 +1096,7 @@ if generate:
                             used_stock_asset_ids.add(str(stock_asset["id"]))
                         stock_attributions.append(stock_asset)
                         frame_paths = [image_path]
+                        stock_image_used = True
                         st.success(
                             f"Scene {number}: suitable stock image found from "
                             + str(stock_asset.get("provider", "a stock provider"))
@@ -1107,9 +1109,7 @@ if generate:
                             "Now trying AI image generation and its configured backup providers."
                         )
 
-                    if not frame_paths or not (
-                        os.path.isfile(frame_paths[0]) and os.path.getsize(frame_paths[0]) > 0
-                    ):
+                    if not stock_image_used:
                         frame_motion = [
                             "establishing wide view, opening composition",
                             "camera moves slightly closer, subject remains identical",
