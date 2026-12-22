@@ -809,6 +809,195 @@ def apply_channel_branding(
         raise RuntimeError("Branded video output is missing or empty.")
     return output_path
 
+
+def append_attribution_cards(input_path, output_path, assets, seconds_per_card=7):
+    """Append readable, burned-in media-credit cards to the finished video.
+
+    Credits are included for every selected stock asset, not only assets whose
+    provider normally requires attribution. Each card shows the asset credit,
+    source page, and licence information when available.
+    """
+    import tempfile
+    import textwrap
+    from PIL import Image, ImageDraw, ImageFont
+
+    if not os.path.isfile(input_path):
+        raise FileNotFoundError(input_path)
+    if not assets:
+        import shutil
+        shutil.copy2(input_path, output_path)
+        return output_path
+
+    # Keep one credit entry per distinct selected asset.
+    unique_assets = []
+    seen = set()
+    for asset in assets:
+        key = (
+            str(asset.get("provider", "")),
+            str(asset.get("id", "")),
+            str(asset.get("page_url", "")),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique_assets.append(asset)
+
+    probe = subprocess.run(
+        [FFMPEG, "-i", input_path],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
+    )
+    match = re.search(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})", probe.stderr)
+    width, height = (int(match.group(1)), int(match.group(2))) if match else (1080, 1920)
+    has_audio = "Audio:" in probe.stderr
+
+    font_candidates = [
+        os.path.join(FONT_DIR, "NotoSansDevanagari-Bold.ttf"),
+        os.path.join(FONT_DIR, "NotoSansDevanagari-Regular.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    bold_candidates = [
+        os.path.join(FONT_DIR, "NotoSansDevanagari-Bold.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    regular_path = next((p for p in font_candidates if os.path.isfile(p)), None)
+    bold_path = next((p for p in bold_candidates if os.path.isfile(p)), regular_path)
+    font_size = max(20, min(34, int(height * 0.019)))
+    title_size = max(34, min(58, int(height * 0.035)))
+    regular_font = ImageFont.truetype(regular_path, font_size) if regular_path else ImageFont.load_default()
+    bold_font = ImageFont.truetype(bold_path, font_size) if bold_path else regular_font
+    title_font = ImageFont.truetype(bold_path, title_size) if bold_path else regular_font
+
+    def wrap_pixels(draw, value, font, max_width):
+        words = str(value or "").split()
+        if not words:
+            return [""]
+        result, current = [], ""
+        for word in words:
+            candidate = (current + " " + word).strip()
+            if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
+                current = candidate
+                continue
+            if current:
+                result.append(current)
+                current = ""
+            # Split unusually long URLs/tokens so they remain visible.
+            chunk = ""
+            for char in word:
+                candidate = chunk + char
+                if draw.textbbox((0, 0), candidate, font=font)[2] <= max_width:
+                    chunk = candidate
+                else:
+                    if chunk:
+                        result.append(chunk)
+                    chunk = char
+            current = chunk
+        if current:
+            result.append(current)
+        return result
+
+    temp_dir = tempfile.mkdtemp(prefix="novatrail_credits_")
+    try:
+        # Two assets per card keeps source and licence details readable.
+        pages = [unique_assets[i:i + 2] for i in range(0, len(unique_assets), 2)]
+        card_paths = []
+        for page_number, page_assets in enumerate(pages, start=1):
+            image = Image.new("RGB", (width, height), (7, 14, 30))
+            draw = ImageDraw.Draw(image)
+            margin_x = int(width * 0.075)
+            max_text_width = width - 2 * margin_x
+            y = int(height * 0.075)
+
+            draw.text((margin_x, y), "MEDIA CREDITS", font=title_font, fill=(101, 223, 255))
+            y += int(title_size * 1.65)
+            draw.text(
+                (margin_x, y),
+                f"Sources used in this NovaTrail video  •  {page_number}/{len(pages)}",
+                font=regular_font, fill=(220, 230, 245),
+            )
+            y += int(font_size * 2.2)
+
+            for asset_index, asset in enumerate(page_assets, start=1):
+                provider = asset.get("provider") or "Stock media"
+                title = asset.get("tags") or asset.get("title") or f"{asset.get('media_type', 'media').title()} asset"
+                attribution = asset.get("attribution") or asset.get("creator") or "Creator information not supplied by provider"
+                source_url = asset.get("page_url") or "Source page not supplied"
+                licence = asset.get("licence") or "See the original source page for licence terms"
+                licence_url = asset.get("licence_url") or ""
+
+                draw.rounded_rectangle(
+                    (margin_x - 12, y - 10, width - margin_x + 12, min(height - int(height * 0.06), y + int(height * 0.36))),
+                    radius=18, fill=(17, 31, 55), outline=(45, 83, 120), width=2,
+                )
+                block_top = y
+                fields = [
+                    (f"{asset_index}. {provider} — {title}", bold_font, (101, 223, 255)),
+                    ("Credit: " + str(attribution), regular_font, (245, 247, 250)),
+                    ("Source: " + str(source_url), regular_font, (210, 225, 245)),
+                    ("Licence: " + str(licence), regular_font, (210, 225, 245)),
+                ]
+                if licence_url:
+                    fields.append(("Licence link: " + str(licence_url), regular_font, (160, 205, 255)))
+
+                for value, font, fill in fields:
+                    for line in wrap_pixels(draw, value, font, max_text_width - 36):
+                        draw.text((margin_x + 12, y), line, font=font, fill=fill)
+                        y += int(font_size * 1.42)
+                    y += int(font_size * 0.25)
+
+                y = max(y, block_top + int(height * 0.12)) + int(height * 0.035)
+                if y > height - int(height * 0.12) and asset_index < len(page_assets):
+                    # This is a defensive fallback for exceptionally long metadata.
+                    break
+
+            footer = "Attribution details are included here; verify the original licence before publishing."
+            footer_font = ImageFont.truetype(regular_path, max(16, int(font_size * 0.72))) if regular_path else regular_font
+            draw.text((margin_x, height - int(height * 0.07)), footer, font=footer_font, fill=(160, 175, 195))
+            card_path = os.path.join(temp_dir, f"credit_{page_number:03d}.png")
+            image.save(card_path, format="PNG", optimize=True)
+            card_paths.append(card_path)
+
+        command = [FFMPEG, "-y", "-i", input_path]
+        for card_path in card_paths:
+            command.extend([
+                "-loop", "1", "-framerate", "30",
+                "-t", str(float(seconds_per_card)), "-i", card_path,
+            ])
+
+        filters = [
+            f"[0:v]fps=30,scale={width}:{height},setsar=1,format=yuv420p[v0]"
+        ]
+        concat_inputs = ["[v0]"]
+        for index in range(len(card_paths)):
+            label = f"v{index + 1}"
+            filters.append(
+                f"[{index + 1}:v]fps=30,scale={width}:{height},setsar=1,format=yuv420p[{label}]"
+            )
+            concat_inputs.append(f"[{label}]")
+        filters.append(
+            "".join(concat_inputs)
+            + f"concat=n={len(card_paths) + 1}:v=1:a=0[vout]"
+        )
+
+        command.extend(["-filter_complex", ";".join(filters), "-map", "[vout]"])
+        if has_audio:
+            total_card_duration = float(seconds_per_card) * len(card_paths)
+            filters_audio = f"[0:a]apad=pad_dur={total_card_duration:.3f}[aout]"
+            command[-2] = ";".join(filters) + ";" + filters_audio
+            command.extend(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
+        command.extend([
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", output_path,
+        ])
+        run_ffmpeg(command)
+
+        if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+            raise RuntimeError("Attribution-card rendering did not produce a video.")
+        return output_path
+    finally:
+        import shutil
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
 def add_thumbnail_branding(image_path, brand_name="NOVA TRAIL LAB X"):
     """Add a small, consistent cyan brand label to an exported thumbnail."""
     from PIL import Image, ImageDraw, ImageFont
