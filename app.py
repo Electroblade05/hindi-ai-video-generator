@@ -1077,77 +1077,104 @@ if generate:
                 if use_uploaded_image:
                     pass
                 else:
-                    frame_motion = [
-                        "establishing wide view, opening composition",
-                        "camera moves slightly closer, subject remains identical",
-                        "subject shifts subtly to the right, same environment",
-                        "new intermediate pose, preserve character and object design",
-                        "camera gently moves around the same subject",
-                        "subject continues the same action, consistent lighting",
-                        "settling final composition, same scene and visual identity",
-                    ]
+                    # STOCK-FIRST: search for a scene-relevant stock image before
+                    # contacting any AI image-generation provider.
+                    stock_asset = None
+                    stock_search_error = None
+                    status.write(f"### Scene {number}: Checking suitable stock images first...")
                     try:
-                        for frame_index, frame_path in enumerate(frame_paths):
-                            status.write(
-                                f"### Scene {number}: Generating animation keyframe {frame_index + 1}/7..."
-                            )
-                            frame_prompt = (
-                                final_visual_prompt
-                                + ". Sequential animation keyframe " + str(frame_index + 1) + " of 7. "
-                                + "Maintain the same main subject, silhouette, colors, art style, scale, "
-                                + "lighting and background continuity. "
-                                + frame_motion[frame_index]
-                                + ". Change only pose, camera framing or small action details."
-                            )
-                            generate_scene_image(
-                                mode=image_mode,
-                                prompt=frame_prompt,
-                                output_path=frame_path,
-                                width=width,
-                                height=height,
-                                uploaded_file=None,
-                                local_endpoint=local_endpoint,
-                            )
-                    except Exception as ai_error:
-                        # Keep any valid keyframes already generated. A rate-limited
-                        # provider should not force the whole scene to be discarded.
-                        generated_frames = [
-                            path for path in frame_paths
-                            if os.path.isfile(path) and os.path.getsize(path) > 0
+                        stock_asset = find_stock_image_fallback(scene["prompt"])
+                        stock_temp_path = os.path.join(
+                            IMAGES_DIR, f"scene_{number:02d}_stock_first"
+                        )
+                        download_stock_media(stock_asset, stock_temp_path)
+                        from PIL import Image
+                        with Image.open(stock_temp_path) as stock_image:
+                            stock_image.convert("RGB").save(image_path, format="PNG")
+                        if stock_asset.get("id") is not None:
+                            used_stock_asset_ids.add(str(stock_asset["id"]))
+                        stock_attributions.append(stock_asset)
+                        frame_paths = [image_path]
+                        st.success(
+                            f"Scene {number}: suitable stock image found from "
+                            + str(stock_asset.get("provider", "a stock provider"))
+                            + ". Skipping AI generation for this scene."
+                        )
+                    except Exception as stock_error:
+                        stock_search_error = stock_error
+                        status.info(
+                            f"Scene {number}: no usable stock image found. "
+                            "Now trying AI image generation and its configured backup providers."
+                        )
+
+                    if not frame_paths or not (
+                        os.path.isfile(frame_paths[0]) and os.path.getsize(frame_paths[0]) > 0
+                    ):
+                        frame_motion = [
+                            "establishing wide view, opening composition",
+                            "camera moves slightly closer, subject remains identical",
+                            "subject shifts subtly to the right, same environment",
+                            "new intermediate pose, preserve character and object design",
+                            "camera gently moves around the same subject",
+                            "subject continues the same action, consistent lighting",
+                            "settling final composition, same scene and visual identity",
                         ]
-                        if generated_frames:
-                            first_generated = generated_frames[0]
-                            frame_paths = [
-                                path if os.path.isfile(path) and os.path.getsize(path) > 0
-                                else first_generated
-                                for path in frame_paths
+                        try:
+                            for frame_index, frame_path in enumerate(frame_paths):
+                                status.write(
+                                    f"### Scene {number}: Generating animation keyframe {frame_index + 1}/7..."
+                                )
+                                frame_prompt = (
+                                    final_visual_prompt
+                                    + ". Sequential animation keyframe " + str(frame_index + 1) + " of 7. "
+                                    + "Maintain the same main subject, silhouette, colors, art style, scale, "
+                                    + "lighting and background continuity. "
+                                    + frame_motion[frame_index]
+                                    + ". Change only pose, camera framing or small action details."
+                                )
+                                generate_scene_image(
+                                    mode=image_mode,
+                                    prompt=frame_prompt,
+                                    output_path=frame_path,
+                                    width=width,
+                                    height=height,
+                                    uploaded_file=None,
+                                    local_endpoint=local_endpoint,
+                                )
+                        except Exception as ai_error:
+                            generated_frames = [
+                                path for path in frame_paths
+                                if os.path.isfile(path) and os.path.getsize(path) > 0
                             ]
-                            status.warning(
-                                "An AI provider reached its rate limit during keyframe generation. "
-                                "Keeping the generated frame and reusing it for the remaining motion."
-                            )
-                        else:
-                            status.warning(
-                                "AI image providers are unavailable for this scene. "
-                                "Trying the keyless stock-image providers instead."
-                            )
-                            try:
-                                stock_asset = find_stock_image_fallback(scene["prompt"])
-                            except Exception as stock_error:
-                                raise RuntimeError(
-                                    f"AI image providers failed: {ai_error}; "
-                                    f"stock-image fallback failed: {stock_error}"
-                                ) from stock_error
-                            if stock_asset.get("id") is not None:
-                                used_stock_asset_ids.add(str(stock_asset["id"]))
-                            stock_attributions.append(stock_asset)
-                            download_stock_media(stock_asset, image_path)
-                            frame_paths = [image_path]
-                            st.info(
-                                f"Scene {number}: continuing with stock image from "
-                                + str(stock_asset.get("provider", "a stock provider"))
-                                + "."
-                            )
+                            if generated_frames:
+                                first_generated = generated_frames[0]
+                                frame_paths = [
+                                    path if os.path.isfile(path) and os.path.getsize(path) > 0
+                                    else first_generated
+                                    for path in frame_paths
+                                ]
+                                status.warning(
+                                    "An AI provider failed during keyframe generation. "
+                                    "Keeping the valid frames already generated."
+                                )
+                            else:
+                                status.warning(
+                                    f"Scene {number}: AI generation and its backup providers failed. "
+                                    "Trying stock-media alternatives again."
+                                )
+                                try:
+                                    stock_asset = find_stock_image_fallback(scene["prompt"])
+                                    download_stock_media(stock_asset, image_path)
+                                    if stock_asset.get("id") is not None:
+                                        used_stock_asset_ids.add(str(stock_asset["id"]))
+                                    stock_attributions.append(stock_asset)
+                                    frame_paths = [image_path]
+                                except Exception as final_stock_error:
+                                    raise RuntimeError(
+                                        f"Stock-first search failed: {stock_search_error}; "
+                                        f"AI and configured AI backups failed: {ai_error}; "
+                                        f"final stock retry failed: {final_stock_error}"
+                                    ) from final_stock_error
                     from PIL import Image
                     Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
             except Exception as error:
