@@ -1030,6 +1030,7 @@ if generate:
     for index, scene in enumerate(scenes):
 
         number = index + 1
+        scene_video_pre_rendered = False
 
         status.write(
             f"### Processing Scene {number}/{len(scenes)}"
@@ -1170,13 +1171,27 @@ if generate:
                                     stock_attributions.append(stock_asset)
                                     frame_paths = [image_path]
                                 except Exception as final_stock_error:
-                                    raise RuntimeError(
-                                        f"Stock-first search failed: {stock_search_error}; "
-                                        f"AI and configured AI backups failed: {ai_error}; "
-                                        f"final stock retry failed: {final_stock_error}"
-                                    ) from final_stock_error
-                    from PIL import Image
-                    Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
+                                    try:
+                                        # Last-resort path: a relevant stock video can still
+                                        # save the scene when no stock image or AI image works.
+                                        render_stock_fallback(
+                                            scene["prompt"], scene_video, scene_durations[index],
+                                            f"scene {number}",
+                                        )
+                                        scene_video_pre_rendered = True
+                                        st.success(
+                                            f"Scene {number}: continuing with stock video after image providers failed."
+                                        )
+                                    except Exception as stock_video_error:
+                                        raise RuntimeError(
+                                            f"Stock-first search failed: {stock_search_error}; "
+                                            f"AI and configured AI backups failed: {ai_error}; "
+                                            f"final stock image retry failed: {final_stock_error}; "
+                                            f"stock video fallback failed: {stock_video_error}"
+                                        ) from stock_video_error
+                    if not scene_video_pre_rendered:
+                        from PIL import Image
+                        Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
             except Exception as error:
                 st.error(
                     f"Scene {number} image generation failed:\n"
@@ -1184,11 +1199,12 @@ if generate:
                 )
                 st.stop()
 
-            st.image(
-                image_path,
-                caption=f"Scene {number} image preview",
-                width="stretch",
-            )
+            if os.path.isfile(image_path) and os.path.getsize(image_path) > 0:
+                st.image(
+                    image_path,
+                    caption=f"Scene {number} image preview",
+                    width="stretch",
+                )
 
         # AUDIO TIMING
         # This scene gets an estimated visual duration. Narration is generated
@@ -1451,16 +1467,17 @@ if generate:
                             )
 
             else:
-                status.write(f"### Scene {number}: Creating image-based animation...")
-                create_motion_scene(
-                    image_path=image_path,
-                    image_paths=frame_paths,
-                    output_path=scene_video,
-                    duration=duration,
-                    width=width,
-                    height=height,
-                    effect=choose_motion_effect(scene["prompt"], scene["narration"]),
-                )
+                if not scene_video_pre_rendered:
+                    status.write(f"### Scene {number}: Creating image-based animation...")
+                    create_motion_scene(
+                        image_path=image_path,
+                        image_paths=frame_paths,
+                        output_path=scene_video,
+                        duration=duration,
+                        width=width,
+                        height=height,
+                        effect=choose_motion_effect(scene["prompt"], scene["narration"]),
+                    )
 
         except Exception as error:
             st.error(
