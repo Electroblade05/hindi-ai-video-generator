@@ -978,11 +978,11 @@ def append_attribution_cards(input_path, output_path, assets, seconds_per_card=7
             + f"concat=n={len(card_paths) + 1}:v=1:a=0[vout]"
         )
 
-        command.extend(["-filter_complex", ";".join(filters), "-map", "[vout]"])
         if has_audio:
             total_card_duration = float(seconds_per_card) * len(card_paths)
-            filters_audio = f"[0:a]apad=pad_dur={total_card_duration:.3f}[aout]"
-            command[-2] = ";".join(filters) + ";" + filters_audio
+            filters.append(f"[0:a]apad=pad_dur={total_card_duration:.3f}[aout]")
+        command.extend(["-filter_complex", ";".join(filters), "-map", "[vout]"])
+        if has_audio:
             command.extend(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
         command.extend([
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
