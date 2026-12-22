@@ -459,6 +459,141 @@ def generate_modelscope_image(prompt, output_path, model=None):
     raise RuntimeError("ModelScope image generation timed out after 240 seconds.")
 
 
+
+# ============================================================
+# AI HORDE IMAGE GENERATION (FREE COMMUNITY WORKER POOL)
+# ============================================================
+
+def generate_ai_horde_image(prompt, output_path, width, height):
+    """Generate one safe image using AI Horde's volunteer worker network."""
+    api_key = get_secret("AI_HORDE_API_KEY") or "0000000000"
+    base_url = "https://aihorde.net/api"
+    headers = {
+        "apikey": api_key,
+        "Client-Agent": "NovaTrail:1.0:github.com/Electroblade05/hindi-ai-video-generator",
+        "Content-Type": "application/json",
+    }
+
+    # AI Horde accepts dimensions in 64-pixel increments. Keep the requested
+    # aspect ratio while limiting the longest side to 1024 for queue efficiency.
+    scale = min(1024.0 / max(int(width), int(height)), 1.0)
+    out_width = max(256, int(round((int(width) * scale) / 64.0) * 64))
+    out_height = max(256, int(round((int(height) * scale) / 64.0) * 64))
+    out_width = min(out_width, 1024)
+    out_height = min(out_height, 1024)
+
+    payload = {
+        "prompt": prompt.strip()[:1800],
+        "params": {
+            "width": out_width,
+            "height": out_height,
+            "steps": 20,
+            "n": 1,
+            "cfg_scale": 7,
+            "sampler_name": "k_euler",
+        },
+        "nsfw": False,
+        "censor_nsfw": True,
+        "r2": True,
+        "shared": False,
+        "replacement_filter": True,
+        "slow_workers": True,
+        "dry_run": False,
+    }
+
+    try:
+        response = requests.post(
+            base_url + "/v2/generate/async",
+            headers=headers,
+            json=payload,
+            timeout=(20, 60),
+        )
+        response.raise_for_status()
+        request_id = response.json().get("id")
+        if not request_id:
+            raise RuntimeError(
+                "AI Horde did not return a generation request ID: "
+                + response.text[:500]
+            )
+    except (requests.RequestException, ValueError) as error:
+        raise RuntimeError(f"AI Horde submission failed: {error}") from error
+
+    deadline = time.monotonic() + 360
+    check_url = base_url + "/v2/generate/check/" + str(request_id)
+
+    while time.monotonic() < deadline:
+        try:
+            check_response = requests.get(
+                check_url,
+                headers=headers,
+                timeout=(15, 30),
+            )
+            check_response.raise_for_status()
+            check_data = check_response.json()
+        except (requests.RequestException, ValueError) as error:
+            raise RuntimeError(f"AI Horde status check failed: {error}") from error
+
+        if check_data.get("faulted"):
+            raise RuntimeError(
+                "AI Horde worker pool faulted this generation request."
+            )
+
+        if check_data.get("done"):
+            break
+
+        time.sleep(3)
+    else:
+        try:
+            requests.delete(
+                base_url + "/v2/generate/status/" + str(request_id),
+                headers=headers,
+                timeout=(10, 20),
+            )
+        except requests.RequestException:
+            pass
+        raise RuntimeError(
+            "AI Horde queue timed out after 6 minutes. Anonymous requests "
+            "have the lowest queue priority; another provider will be tried."
+        )
+
+    try:
+        status_response = requests.get(
+            base_url + "/v2/generate/status/" + str(request_id),
+            headers=headers,
+            timeout=(15, 45),
+        )
+        status_response.raise_for_status()
+        status_data = status_response.json()
+    except (requests.RequestException, ValueError) as error:
+        raise RuntimeError(f"AI Horde result retrieval failed: {error}") from error
+
+    if status_data.get("faulted"):
+        raise RuntimeError("AI Horde reported a failed generation.")
+
+    generations = status_data.get("generations") or []
+    if not generations or not generations[0].get("img"):
+        raise RuntimeError(
+            "AI Horde completed without returning an image URL."
+        )
+
+    try:
+        image_response = requests.get(
+            generations[0]["img"],
+            timeout=(20, 90),
+        )
+        image_response.raise_for_status()
+        image_bytes = image_response.content
+        image = Image.open(BytesIO(image_bytes)).convert("RGB")
+        image.verify()
+        image = Image.open(BytesIO(image_bytes)).convert("RGB")
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+        image.save(output_path, format="PNG")
+    except (requests.RequestException, OSError, UnidentifiedImageError) as error:
+        raise RuntimeError(f"Could not download or decode AI Horde image: {error}") from error
+
+    return output_path
+
+
 # ============================================================
 # UNIVERSAL IMAGE FUNCTION
 # ============================================================
@@ -500,6 +635,18 @@ def generate_scene_image(
             except Exception as error:
                 failures.append("ModelScope: " + str(error))
 
+        # AI Horde is a free community worker pool. Anonymous access is
+        # supported, but its queue priority and generation time are variable.
+        try:
+            return generate_ai_horde_image(
+                prompt=prompt,
+                output_path=output_path,
+                width=width,
+                height=height,
+            )
+        except Exception as error:
+            failures.append("AI Horde: " + str(error))
+
         # A public Stable Diffusion endpoint can be an additional independent
         # provider. A phone/PC localhost address is not reachable by hosted apps.
         if local_endpoint:
@@ -540,6 +687,16 @@ def generate_scene_image(
                 )
             except Exception as error:
                 failures.append("ModelScope: " + str(error))
+
+        try:
+            return generate_ai_horde_image(
+                prompt=prompt,
+                output_path=output_path,
+                width=width,
+                height=height,
+            )
+        except Exception as error:
+            failures.append("AI Horde: " + str(error))
 
         raise RuntimeError(
             "All configured AI image providers failed. " + " | ".join(failures)
