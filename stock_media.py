@@ -103,11 +103,18 @@ def search_nasa_image(query, exclude_ids=None):
         # Prefer the largest/original asset where NASA exposes one.
         url = next((u for u in image_urls if "~orig" in u.lower()), image_urls[0])
         title = data.get("title", "NASA image")
+        keywords = data.get("keywords") or []
+        searchable_metadata = " ".join(
+            [str(title), str(data.get("description", ""))]
+            + [str(keyword) for keyword in keywords]
+        )
         return {
             "url": url,
             "page_url": f"https://images.nasa.gov/details/{quote(nasa_id)}",
             "creator": data.get("photographer") or data.get("center") or "NASA",
-            "id": nasa_id, "tags": title, "media_type": "image",
+            "id": nasa_id, "tags": searchable_metadata,
+            "description": data.get("description", ""),
+            "media_type": "image",
             "provider": "NASA",
             "attribution": f"Image: {title} — NASA ({data.get('center', 'NASA')})",
         }
@@ -702,12 +709,18 @@ def search_nasa_video(query, exclude_ids=None):
         url = next((u for u in video_urls if u.lower().split("?")[0].endswith(".mp4")), video_urls[0])
         title = data.get("title", "NASA video")
         center = data.get("center", "NASA")
+        keywords = data.get("keywords") or []
+        searchable_metadata = " ".join(
+            [str(title), str(data.get("description", ""))]
+            + [str(keyword) for keyword in keywords]
+        )
         return {
             "url": url,
             "page_url": f"https://images.nasa.gov/details/{quote(nasa_id)}",
             "creator": data.get("photographer") or center,
             "id": nasa_id,
-            "tags": title,
+            "tags": searchable_metadata,
+            "description": data.get("description", ""),
             "media_type": "video",
             "provider": "NASA",
             "attribution": f"Video: {title} — NASA ({center})",
@@ -802,13 +815,14 @@ def search_pexels_video(query, api_key, exclude_ids=None):
 def search_all_stock_videos(query, pixabay_api_key=None, pexels_api_key=None,
                             coverr_api_key=None, exclude_ids=None):
     """Try configured stock-video providers and return the first unused clip."""
+    # Prefer primary-source NASA footage before commercial stock libraries.
     providers = [
+        ("NASA", lambda: search_nasa_video(query, exclude_ids)),
+        ("Wikimedia Commons", lambda: search_wikimedia_video(query, exclude_ids)),
         ("Pixabay", lambda: search_pixabay(query, pixabay_api_key, "video", exclude_ids)
          if pixabay_api_key else None),
         ("Pexels", lambda: search_pexels_video(query, pexels_api_key, exclude_ids)),
         ("Coverr", lambda: search_coverr_video(query, coverr_api_key, exclude_ids)),
-        ("NASA", lambda: search_nasa_video(query, exclude_ids)),
-        ("Wikimedia Commons", lambda: search_wikimedia_video(query, exclude_ids)),
         # Internet Archive was already implemented above; include it in the
         # actual video-provider rotation so Hybrid and Stock Media can use it.
         ("Internet Archive", lambda: search_internet_archive(query, "video", exclude_ids)),
