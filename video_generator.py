@@ -67,9 +67,16 @@ def _create_keyframe_sequence(image_paths, output_path, duration, width, height)
 
     for index, path in enumerate(image_paths):
         inputs.extend(["-loop", "1", "-t", str(segment + fade), "-i", path])
+        # Keep the complete source image visible. Use a softly blurred,
+        # frame-filling copy behind a contain-scaled foreground image.
         filters.append(
-            f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},fps={FPS},setsar=1,format=yuv420p[v{index}]"
+            f"[{index}:v]split=2[bgraw{index}][fgraw{index}];"
+            f"[bgraw{index}]scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},boxblur=18:8[bg{index}];"
+            f"[fgraw{index}]scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"setsar=1[fg{index}];"
+            f"[bg{index}][fg{index}]overlay=(W-w)/2:(H-h)/2,"
+            f"fps={FPS},setsar=1,format=yuv420p[v{index}]"
         )
 
     current = "v0"
@@ -106,7 +113,7 @@ def create_motion_scene(
     width=1080,
     height=1920,
     zoom_start=1.0,
-    zoom_end=1.08,
+    zoom_end=1.04,
     effect="zoom_in",
     image_paths=None,
 ):
@@ -131,10 +138,10 @@ def create_motion_scene(
     total_frames = max(int(duration * FPS), 1)
 
     if effect == "zoom_out":
-        zoom_start, zoom_end = 1.08, 1.0
+        zoom_start, zoom_end = 1.02, 1.0
 
     elif effect in ("pan_left", "pan_right"):
-        zoom_start = zoom_end = 1.08
+        zoom_start = zoom_end = 1.02
 
     elif effect != "zoom_in":
         raise ValueError(f"Unsupported motion effect: {effect}")
@@ -166,10 +173,12 @@ def create_motion_scene(
     )
     os.makedirs(output_directory, exist_ok=True)
 
+    # Fit the entire source frame before applying only a very subtle zoom.
+    # This prevents embedded labels, timelines and edge text from being cropped.
     video_filter = (
         f"scale={width}:{height}:"
-        f"force_original_aspect_ratio=increase,"
-        f"crop={width}:{height},"
+        "force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
         f"zoompan="
         f"z='{zoom_expression}':"
         f"x='{x_expression}':"
