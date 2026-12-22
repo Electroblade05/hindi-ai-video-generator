@@ -139,9 +139,12 @@ def generate_cloudflare_image(
                     data = response.json()
 
                     if not data.get("success", True):
-                        raise RuntimeError(
-                            str(data.get("errors", data))
-                        )
+                        error_details = str(data.get("errors", data))
+                        if "4006" in error_details or "used up your daily free allocation" in error_details.lower():
+                            raise RuntimeError(
+                                "CLOUDFLARE_DAILY_QUOTA_EXHAUSTED: Cloudflare's daily Workers AI allocation is exhausted. " + error_details
+                            )
+                        raise RuntimeError(error_details)
 
                     result = data.get("result", {})
                     encoded_image = result.get("image")
@@ -198,13 +201,12 @@ def generate_cloudflare_image(
             )
 
         if response.status_code == 429:
-            if attempt < 2:
-                time.sleep(2 ** attempt)
-                continue
-
+            if "4006" in error_text or "used up your daily free allocation" in error_text.lower():
+                raise RuntimeError(
+                    "CLOUDFLARE_DAILY_QUOTA_EXHAUSTED: Cloudflare's daily Workers AI allocation is exhausted. " + error_text
+                )
             raise RuntimeError(
-                "Cloudflare rate limit or daily allowance reached. "
-                + error_text
+                "Cloudflare rate limit reached. Please wait before retrying. " + error_text
             )
 
         if response.status_code in retryable_statuses and attempt < 2:
