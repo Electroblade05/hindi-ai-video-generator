@@ -1078,39 +1078,30 @@ if generate:
                 if use_uploaded_image:
                     pass
                 else:
-                    stock_image_used = False
-                    # STOCK-FIRST: search for a scene-relevant stock image before
-                    # contacting any AI image-generation provider.
-                    stock_asset = None
+                    stock_media_used = False
                     stock_search_error = None
-                    status.write(f"### Scene {number}: Checking suitable stock images first...")
+                    # STOCK-FIRST: search both stock images and stock videos,
+                    # download and render a usable result before calling AI.
+                    status.write(f"### Scene {number}: Checking suitable stock media first...")
                     try:
-                        stock_asset = find_stock_image_fallback(scene["prompt"])
-                        stock_temp_path = os.path.join(
-                            IMAGES_DIR, f"scene_{number:02d}_stock_first"
+                        render_stock_fallback(
+                            scene["prompt"], scene_video, scene_durations[index],
+                            f"scene {number}",
                         )
-                        download_stock_media(stock_asset, stock_temp_path)
-                        from PIL import Image
-                        with Image.open(stock_temp_path) as stock_image:
-                            stock_image.convert("RGB").save(image_path, format="PNG")
-                        if stock_asset.get("id") is not None:
-                            used_stock_asset_ids.add(str(stock_asset["id"]))
-                        stock_attributions.append(stock_asset)
-                        frame_paths = [image_path]
-                        stock_image_used = True
+                        scene_video_pre_rendered = True
+                        stock_media_used = True
                         st.success(
-                            f"Scene {number}: suitable stock image found from "
-                            + str(stock_asset.get("provider", "a stock provider"))
-                            + ". Skipping AI generation for this scene."
+                            f"Scene {number}: suitable stock media found. "
+                            "Skipping AI generation for this scene."
                         )
                     except Exception as stock_error:
                         stock_search_error = stock_error
                         status.info(
-                            f"Scene {number}: no usable stock image found. "
+                            f"Scene {number}: no usable stock media found. "
                             "Now trying AI image generation and its configured backup providers."
                         )
 
-                    if not stock_image_used:
+                    if not stock_media_used:
                         frame_motion = [
                             "establishing wide view, opening composition",
                             "camera moves slightly closer, subject remains identical",
@@ -1164,31 +1155,22 @@ if generate:
                                     "Trying stock-media alternatives again."
                                 )
                                 try:
-                                    stock_asset = find_stock_image_fallback(scene["prompt"])
-                                    download_stock_media(stock_asset, image_path)
-                                    if stock_asset.get("id") is not None:
-                                        used_stock_asset_ids.add(str(stock_asset["id"]))
-                                    stock_attributions.append(stock_asset)
-                                    frame_paths = [image_path]
+                                    # Retry the complete stock pool, including video,
+                                    # after all AI image providers have failed.
+                                    render_stock_fallback(
+                                        scene["prompt"], scene_video, scene_durations[index],
+                                        f"scene {number}",
+                                    )
+                                    scene_video_pre_rendered = True
+                                    st.success(
+                                        f"Scene {number}: continuing with stock media after image providers failed."
+                                    )
                                 except Exception as final_stock_error:
-                                    try:
-                                        # Last-resort path: a relevant stock video can still
-                                        # save the scene when no stock image or AI image works.
-                                        render_stock_fallback(
-                                            scene["prompt"], scene_video, scene_durations[index],
-                                            f"scene {number}",
-                                        )
-                                        scene_video_pre_rendered = True
-                                        st.success(
-                                            f"Scene {number}: continuing with stock video after image providers failed."
-                                        )
-                                    except Exception as stock_video_error:
-                                        raise RuntimeError(
-                                            f"Stock-first search failed: {stock_search_error}; "
-                                            f"AI and configured AI backups failed: {ai_error}; "
-                                            f"final stock image retry failed: {final_stock_error}; "
-                                            f"stock video fallback failed: {stock_video_error}"
-                                        ) from stock_video_error
+                                    raise RuntimeError(
+                                        f"Stock-first search failed: {stock_search_error}; "
+                                        f"AI and configured AI backups failed: {ai_error}; "
+                                        f"final stock-media retry failed: {final_stock_error}"
+                                    ) from final_stock_error
                     if not scene_video_pre_rendered:
                         from PIL import Image
                         Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
