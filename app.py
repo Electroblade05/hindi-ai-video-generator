@@ -1,4 +1,5 @@
 import os
+import re
 import streamlit as st
 
 from config import (
@@ -798,34 +799,73 @@ if generate:
     cloudflare_quota_exhausted = False
 
     def render_stock_fallback(query, output_path, clip_duration, label):
-        """Use another licensed stock format when AI image generation is unavailable."""
+        """Find licensed stock media using the original prompt and shorter topic queries."""
         search_errors = []
-        assets = []
-        try:
-            assets.append(search_all_stock_images(
-                query, pixabay_api_key=pixabay_api_key,
-                unsplash_access_key=unsplash_access_key, pexels_api_key=pexels_api_key,
-                smithsonian_api_key=smithsonian_api_key, europeana_api_key=europeana_api_key,
-                flickr_api_key=flickr_api_key, flickr_commercial_approved=flickr_commercial_approved,
-                google_api_key=google_api_key,
-                google_search_engine_id=google_search_engine_id,
-                exclude_ids=tuple(sorted(used_stock_asset_ids)),
-            ))
-        except Exception as error:
-            search_errors.append(str(error))
-        try:
-            assets.append(search_all_stock_videos(
-                query, pixabay_api_key=pixabay_api_key, pexels_api_key=pexels_api_key,
-                coverr_api_key=coverr_api_key, exclude_ids=tuple(sorted(used_stock_asset_ids)),
-            ))
-        except Exception as error:
-            search_errors.append(str(error))
-        asset = next((item for item in assets if item), None)
+        asset = None
+        excluded = tuple(sorted(used_stock_asset_ids))
+
+        # Detailed visual prompts often perform poorly in stock search APIs.
+        # Retry with concise subject keywords while preserving the original query first.
+        stop_words = {
+            "vertical", "cinematic", "realistic", "photorealistic", "documentary",
+            "animation", "animated", "animation-style", "visualisation", "visualization",
+            "visual", "shot", "scene", "camera", "movement", "moving", "slowly",
+            "smooth", "dramatic", "lighting", "background", "high", "quality",
+            "resolution", "4k", "8k", "no", "text", "logos", "logo", "watermark",
+            "show", "shows", "revealing", "reveal", "transition", "vertical",
+            "portrait", "wide", "close", "up", "down", "push", "zoom", "pan",
+            "style", "inspired", "scientific", "accurate", "detailed"
+        }
+        words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'-]*", str(query or "").lower())
+        topic_words = []
+        for word in words:
+            if word in stop_words or len(word) < 3 or word.isdigit():
+                continue
+            if word not in topic_words:
+                topic_words.append(word)
+            if len(topic_words) >= 9:
+                break
+        concise_query = " ".join(topic_words)
+
+        query_variants = []
+        for candidate in (str(query or "").strip(), concise_query):
+            if candidate and candidate.lower() not in [item.lower() for item in query_variants]:
+                query_variants.append(candidate)
+
+        for search_query in query_variants:
+            try:
+                asset = search_all_stock_images(
+                    search_query, pixabay_api_key=pixabay_api_key,
+                    unsplash_access_key=unsplash_access_key, pexels_api_key=pexels_api_key,
+                    smithsonian_api_key=smithsonian_api_key, europeana_api_key=europeana_api_key,
+                    flickr_api_key=flickr_api_key, flickr_commercial_approved=flickr_commercial_approved,
+                    google_api_key=google_api_key,
+                    google_search_engine_id=google_search_engine_id,
+                    exclude_ids=excluded,
+                )
+                if asset:
+                    break
+            except Exception as error:
+                search_errors.append(f"Image search ({search_query[:70]}): {error}")
+
+            try:
+                asset = search_all_stock_videos(
+                    search_query, pixabay_api_key=pixabay_api_key, pexels_api_key=pexels_api_key,
+                    coverr_api_key=coverr_api_key, exclude_ids=excluded,
+                )
+                if asset:
+                    break
+            except Exception as error:
+                search_errors.append(f"Video search ({search_query[:70]}): {error}")
+
         if not asset:
-            detail = " | ".join(search_errors[-2:])
+            detail = " | ".join(search_errors[-4:])
+            if not detail:
+                detail = "Providers returned no matching reusable assets. Check configured API keys and provider availability."
             raise RuntimeError(
-                f"Cloudflare daily quota is exhausted and no stock fallback was found for {label}. "
-                "Wait for the quota reset or configure another image provider. " + detail
+                f"No stock-media match was found for {label} after {len(query_variants)} search attempts. "
+                "The Cloudflare quota is a separate issue; wait for its reset or configure another image provider. "
+                + detail
             )
         if asset.get("id") is not None:
             used_stock_asset_ids.add(str(asset["id"]))
