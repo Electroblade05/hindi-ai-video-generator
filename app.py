@@ -47,6 +47,7 @@ from renderer import (
     create_thumbnail_from_video,
     create_thumbnail_from_image,
     apply_channel_branding,
+    append_attribution_cards,
     add_thumbnail_branding,
 )
 
@@ -1483,6 +1484,29 @@ if generate:
                 "Video branding could not be applied. Your unbranded video is still available. "
                 + str(error)
             )
+
+    # ========================================================
+    # BURN STOCK MEDIA CREDITS INTO THE VIDEO
+    # ========================================================
+
+    if stock_attributions:
+        status.write("### 🧾 Adding stock-media credits to the video...")
+        credited_video = os.path.join(FINAL_DIR, "final_video_with_media_credits.mp4")
+        try:
+            append_attribution_cards(
+                input_path=final_video,
+                output_path=credited_video,
+                assets=stock_attributions,
+                seconds_per_card=7,
+            )
+            final_video = credited_video
+        except Exception as error:
+            st.error(
+                "The video could not be completed because its stock-media credits "
+                "could not be embedded. Please retry rather than publishing an "
+                "uncredited export. " + str(error)
+            )
+            st.stop()
 
     # ========================================================
     # COMPLETE
