@@ -1009,6 +1009,7 @@ if generate:
                             scene["prompt"] + " cinematic footage",
                             pixabay_api_key=pixabay_api_key,
                             pexels_api_key=pexels_api_key,
+                            coverr_api_key=coverr_api_key,
                             exclude_ids=tuple(sorted(used_stock_asset_ids)),
                         )
                         if asset:
