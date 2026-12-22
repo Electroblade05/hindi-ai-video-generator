@@ -781,7 +781,7 @@ def apply_channel_branding(
                 "-filter_complex", filter_chain,
                 "-map", "[vout]", "-map", "1:a?",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-                "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest",
+                "-pix_fmt", "yuv420p", "-c:a", "copy",
                 "-movflags", "+faststart", output_path,
             ]
         else:
