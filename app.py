@@ -22,6 +22,7 @@ from image_generator import generate_scene_image
 from video_generator import (
     get_media_duration,
     create_motion_scene,
+    create_procedural_scene,
 )
 
 def choose_motion_effect(prompt, narration):
@@ -869,22 +870,21 @@ if generate:
         )
 
     def render_stock_fallback(query, output_path, clip_duration, label):
-        """Find licensed stock media using the original prompt and shorter topic queries."""
+        """Search progressively simpler queries; reuse relevant assets only as a last resort."""
         search_errors = []
-        asset = None
         excluded = tuple(sorted(used_stock_asset_ids))
 
-        # Detailed visual prompts often perform poorly in stock search APIs.
-        # Retry with concise subject keywords while preserving the original query first.
         stop_words = {
             "vertical", "cinematic", "realistic", "photorealistic", "documentary",
             "animation", "animated", "animation-style", "visualisation", "visualization",
             "visual", "shot", "scene", "camera", "movement", "moving", "slowly",
             "smooth", "dramatic", "lighting", "background", "high", "quality",
             "resolution", "4k", "8k", "no", "text", "logos", "logo", "watermark",
-            "show", "shows", "revealing", "reveal", "transition", "vertical",
-            "portrait", "wide", "close", "up", "down", "push", "zoom", "pan",
-            "style", "inspired", "scientific", "accurate", "detailed"
+            "show", "shows", "revealing", "reveal", "transition", "portrait",
+            "wide", "close", "up", "down", "push", "zoom", "pan", "style",
+            "inspired", "scientific", "accurate", "detailed", "photography",
+            "footage", "image", "video", "stock", "render", "rendered",
+            "3d", "cutaway", "visualization", "visualisation", "scene",
         }
         words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'-]*", str(query or "").lower())
         topic_words = []
@@ -893,57 +893,82 @@ if generate:
                 continue
             if word not in topic_words:
                 topic_words.append(word)
-            if len(topic_words) >= 9:
+            if len(topic_words) >= 10:
                 break
-        concise_query = " ".join(topic_words)
 
         query_variants = []
-        for candidate in (str(query or "").strip(), concise_query):
+        for candidate in (
+            str(query or "").strip(),
+            " ".join(topic_words),
+            " ".join(topic_words[:6]),
+            " ".join(topic_words[:3]),
+        ):
+            candidate = candidate.strip()
             if candidate and candidate.lower() not in [item.lower() for item in query_variants]:
                 query_variants.append(candidate)
 
-        for search_query in query_variants:
-            try:
-                asset = search_all_stock_images(
-                    search_query, pixabay_api_key=pixabay_api_key,
-                    unsplash_access_key=unsplash_access_key, pexels_api_key=pexels_api_key,
-                    smithsonian_api_key=smithsonian_api_key, europeana_api_key=europeana_api_key,
-                    flickr_api_key=flickr_api_key, flickr_commercial_approved=flickr_commercial_approved,
-                    google_api_key=google_api_key,
-                    google_search_engine_id=google_search_engine_id,
-                    exclude_ids=excluded,
-                )
+        asset = None
+        # First prefer unused assets. If the catalogue has no fresh match,
+        # retry without exclusions so a relevant clip/image can be reused.
+        for allow_reuse in (False, True):
+            current_exclusions = () if allow_reuse else excluded
+            for search_query in query_variants:
+                for media_kind in ("image", "video"):
+                    try:
+                        if media_kind == "image":
+                            candidate = search_all_stock_images(
+                                search_query,
+                                pixabay_api_key=pixabay_api_key,
+                                unsplash_access_key=unsplash_access_key,
+                                pexels_api_key=pexels_api_key,
+                                smithsonian_api_key=smithsonian_api_key,
+                                europeana_api_key=europeana_api_key,
+                                flickr_api_key=flickr_api_key,
+                                flickr_commercial_approved=flickr_commercial_approved,
+                                google_api_key=google_api_key,
+                                google_search_engine_id=google_search_engine_id,
+                                exclude_ids=current_exclusions,
+                            )
+                        else:
+                            candidate = search_all_stock_videos(
+                                search_query,
+                                pixabay_api_key=pixabay_api_key,
+                                pexels_api_key=pexels_api_key,
+                                coverr_api_key=coverr_api_key,
+                                exclude_ids=current_exclusions,
+                            )
+                        if candidate:
+                            asset = candidate
+                            break
+                    except Exception as error:
+                        search_errors.append(
+                            f"{media_kind} search ({search_query[:55]}): {str(error)[:240]}"
+                        )
                 if asset:
                     break
-            except Exception as error:
-                search_errors.append(f"Image search ({search_query[:70]}): {error}")
-
-            try:
-                asset = search_all_stock_videos(
-                    search_query, pixabay_api_key=pixabay_api_key, pexels_api_key=pexels_api_key,
-                    coverr_api_key=coverr_api_key, exclude_ids=excluded,
-                )
-                if asset:
-                    break
-            except Exception as error:
-                search_errors.append(f"Video search ({search_query[:70]}): {error}")
+            if asset:
+                break
 
         if not asset:
-            detail = " | ".join(search_errors[-4:])
+            detail = " | ".join(search_errors[-5:])
             if not detail:
-                detail = "Providers returned no matching reusable assets. Check configured API keys and provider availability."
+                detail = "Providers returned no matching reusable assets."
             raise RuntimeError(
-                f"No stock-media match was found for {label} after {len(query_variants)} search attempts. "
-                "The Cloudflare quota is a separate issue; wait for its reset or configure another image provider. "
+                f"No suitable stock media was found for {label} after "
+                f"{len(query_variants)} query variants, including a reuse attempt. "
                 + detail
             )
+
         if asset.get("id") is not None:
             used_stock_asset_ids.add(str(asset["id"]))
         stock_attributions.append(asset)
+
         if asset.get("media_type") == "video":
             raw_path = os.path.splitext(output_path)[0] + "_stock.mp4"
             download_stock_media(asset, raw_path)
-            loop_video_to_duration(raw_path, output_path, clip_duration, width=width, height=height)
+            loop_video_to_duration(
+                raw_path, output_path, clip_duration, width=width, height=height
+            )
         else:
             ext = os.path.splitext(asset.get("url", "").split("?")[0])[1].lower()
             if ext not in (".jpg", ".jpeg", ".png", ".webp"):
@@ -951,11 +976,39 @@ if generate:
             still_path = os.path.splitext(output_path)[0] + "_stock" + ext
             download_stock_media(asset, still_path)
             create_motion_scene(
-                image_path=still_path, image_paths=[still_path], output_path=output_path,
-                duration=clip_duration, width=width, height=height,
+                image_path=still_path,
+                image_paths=[still_path],
+                output_path=output_path,
+                duration=clip_duration,
+                width=width,
+                height=height,
                 effect=choose_motion_effect(query, ""),
             )
+
+        if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+            raise RuntimeError(f"{label}: selected stock media did not render a video.")
         return asset
+
+    def render_any_fallback(query, output_path, clip_duration, label):
+        """Use relevant stock media when possible; otherwise render a local graphic scene."""
+        try:
+            return render_stock_fallback(query, output_path, clip_duration, label)
+        except Exception as stock_error:
+            # This fallback is fully local: it does not need an API key, quota,
+            # remote image host, or external media download.
+            create_procedural_scene(
+                prompt=query,
+                output_path=output_path,
+                duration=clip_duration,
+                width=width,
+                height=height,
+            )
+            st.warning(
+                f"{label}: no reusable stock asset was available. "
+                "NovaTrail created a local explanatory visual instead. "
+                f"Stock search details: {str(stock_error)[:350]}"
+            )
+            return None
 
     progress = st.progress(0)
     status = st.empty()
@@ -1230,21 +1283,28 @@ if generate:
 
                     if source_type == 0:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock video...")
-                        asset = search_all_stock_videos(
-                            scene["prompt"] + " cinematic footage",
-                            pixabay_api_key=pixabay_api_key,
-                            pexels_api_key=pexels_api_key,
-                            coverr_api_key=coverr_api_key,
-                            exclude_ids=tuple(sorted(used_stock_asset_ids)),
-                        )
-                        if asset:
-                            if asset.get("id") is not None:
-                                used_stock_asset_ids.add(str(asset["id"]))
-                            raw_path = os.path.join(SCENES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_stock.mp4")
-                            download_stock_media(asset, raw_path)
-                            loop_video_to_duration(raw_path, segment_path, segment_duration, width=width, height=height)
-                            stock_attributions.append(asset)
-                        else:
+                        try:
+                            asset = search_all_stock_videos(
+                                scene["prompt"] + " cinematic footage",
+                                pixabay_api_key=pixabay_api_key,
+                                pexels_api_key=pexels_api_key,
+                                coverr_api_key=coverr_api_key,
+                                exclude_ids=tuple(sorted(used_stock_asset_ids)),
+                            )
+                            if asset:
+                                if asset.get("id") is not None:
+                                    used_stock_asset_ids.add(str(asset["id"]))
+                                raw_path = os.path.join(SCENES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_stock.mp4")
+                                download_stock_media(asset, raw_path)
+                                loop_video_to_duration(raw_path, segment_path, segment_duration, width=width, height=height)
+                                stock_attributions.append(asset)
+                            else:
+                                source_type = 2
+                        except Exception as stock_video_error:
+                            st.info(
+                                f"Hybrid segment {segment_number}: video providers returned no usable clip; "
+                                "trying image sources instead."
+                            )
                             source_type = 2
 
                     if source_type == 1:
@@ -1284,7 +1344,7 @@ if generate:
                                         "AI generation and its configured backup providers failed. "
                                         "Trying the stock-media fallback again."
                                     )
-                                    render_stock_fallback(
+                                    render_any_fallback(
                                         scene["prompt"], segment_path, segment_duration,
                                         f"scene {number}, segment {segment_number}",
                                     )
@@ -1296,19 +1356,26 @@ if generate:
                                     )
                     elif source_type == 2:
                         status.write(f"### Scene {number}: Hybrid {segment_number}/{segment_count} — stock image...")
-                        asset = search_all_stock_images(
-                            scene["prompt"] + " photography",
-                            pixabay_api_key=pixabay_api_key,
-                            unsplash_access_key=unsplash_access_key,
-                            pexels_api_key=pexels_api_key,
-                            smithsonian_api_key=smithsonian_api_key,
-                            europeana_api_key=europeana_api_key,
-                            flickr_api_key=flickr_api_key,
-                            flickr_commercial_approved=flickr_commercial_approved,
-                            google_api_key=google_api_key,
-                            google_search_engine_id=google_search_engine_id,
-                            exclude_ids=tuple(sorted(used_stock_asset_ids)),
-                        )
+                        try:
+                            asset = search_all_stock_images(
+                                scene["prompt"] + " photography",
+                                pixabay_api_key=pixabay_api_key,
+                                unsplash_access_key=unsplash_access_key,
+                                pexels_api_key=pexels_api_key,
+                                smithsonian_api_key=smithsonian_api_key,
+                                europeana_api_key=europeana_api_key,
+                                flickr_api_key=flickr_api_key,
+                                flickr_commercial_approved=flickr_commercial_approved,
+                                google_api_key=google_api_key,
+                                google_search_engine_id=google_search_engine_id,
+                                exclude_ids=tuple(sorted(used_stock_asset_ids)),
+                            )
+                        except Exception as stock_image_error:
+                            asset = None
+                            st.info(
+                                f"Hybrid segment {segment_number}: image providers failed; "
+                                "trying broader stock queries."
+                            )
                         if asset:
                             if asset.get("id") is not None:
                                 used_stock_asset_ids.add(str(asset["id"]))
