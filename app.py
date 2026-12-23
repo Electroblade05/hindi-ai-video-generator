@@ -1212,13 +1212,13 @@ if generate:
                                 try:
                                     # Retry the complete stock pool, including video,
                                     # after all AI image providers have failed.
-                                    render_stock_fallback(
+                                    render_any_fallback(
                                         scene["prompt"], scene_video, scene_durations[index],
                                         f"scene {number}",
                                     )
                                     scene_video_pre_rendered = True
                                     st.success(
-                                        f"Scene {number}: continuing with stock media after image providers failed."
+                                        f"Scene {number}: continuing with an available stock or local visual fallback."
                                     )
                                 except Exception as final_stock_error:
                                     raise RuntimeError(
