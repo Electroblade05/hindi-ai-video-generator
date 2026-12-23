@@ -415,7 +415,8 @@ def create_procedural_scene(prompt, output_path, duration, width=1080, height=19
         return ImageFont.load_default()
 
     margin = int(width * 0.09)
-    title_font = load_font(bold_candidates, max(28, int(width * 0.075)))
+    title_size = max(28, int(width * 0.075))
+    title_font = load_font(bold_candidates, title_size)
     body_font = load_font(regular_candidates, max(18, int(width * 0.031)))
     small_font = load_font(bold_candidates, max(14, int(width * 0.022)))
 
@@ -440,7 +441,7 @@ def create_procedural_scene(prompt, output_path, duration, width=1080, height=19
     title_y += int(height * 0.055)
     for line in lines[:4]:
         draw.text((margin, title_y), line, font=title_font, fill=(242, 248, 255))
-        title_y += int(title_font.size * 1.25)
+        title_y += int(title_size * 1.25)
     draw.text((margin, int(height * 0.91)),
               "Illustrative graphic • not source footage",
               font=body_font, fill=(150, 180, 205))
