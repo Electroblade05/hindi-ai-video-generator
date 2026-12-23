@@ -140,6 +140,7 @@ def create_scene_plan(url, adaptation, language, scene_count, account_id, api_to
     source_kind = "transcript"
     try:
         transcript, _ = fetch_youtube_transcript(url)
+        transcript = transcript[:14000]  # Keep prompts compact for faster, more reliable inference.
         source_material = "FULL VIDEO TRANSCRIPT (available captions):\n" + transcript
         confidence_note = "Use the transcript as the source of factual details."
     except Exception as transcript_error:
