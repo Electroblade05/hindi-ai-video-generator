@@ -12,7 +12,7 @@ VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct"
 YOUTUBE_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; NovaTrail/1.0)"}
 
 
-def _cloudflare_request(model, payload, account_id, api_token, timeout=240):
+def _cloudflare_request(model, payload, account_id, api_token, timeout=90):
     if not account_id or not api_token:
         raise RuntimeError("Cloudflare AI needs CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Streamlit secrets.")
     url = "https://api.cloudflare.com/client/v4/accounts/" + account_id.strip() + "/ai/run/" + model
@@ -48,7 +48,7 @@ def _clean_metadata(value):
 def fetch_youtube_metadata(url, video_id=None):
     video_id = video_id or youtube_video_id(url)
     canonical = "https://www.youtube.com/watch?v=" + video_id
-    response = requests.get(canonical, headers=YOUTUBE_HEADERS, timeout=20)
+    response = requests.get(canonical, headers=YOUTUBE_HEADERS, timeout=12)
     response.raise_for_status()
     page = response.text[:4_000_000]
     def meta(*names):
@@ -172,7 +172,7 @@ Return ONLY valid JSON array with keys visual_prompt and narration.
 Source material:
 {source_material}
 """
-    result = _cloudflare_request(TEXT_MODEL, {"messages":[{"role":"system","content":"Return only valid JSON. Be factual and conservative."},{"role":"user","content":prompt}],"max_tokens":4500,"temperature":0.3}, account_id, api_token)
+    result = _cloudflare_request(TEXT_MODEL, {"messages":[{"role":"system","content":"Return only valid JSON. Be factual and conservative."},{"role":"user","content":prompt}],"max_tokens":min(4500, max(1800, int(scene_count) * 350 + 400)),"temperature":0.3}, account_id, api_token)
     generated = result.get("response") or result.get("output") or ""
     match = re.search(r"\[\s*\{.*\}\s*\]", generated, re.S)
     if not match: raise RuntimeError("The AI did not return a valid scene plan. Try again or reduce the scene count.")
