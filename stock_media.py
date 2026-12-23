@@ -27,6 +27,48 @@ def _clean_query(query):
     return clean
 
 
+# Remove camera/style language before querying catalogues. Scene prompts often begin
+# with production instructions, which otherwise push the actual subject out of NASA's
+# 180-character search window.
+_TOPIC_QUERY_STOPWORDS = _STOCK_QUERY_STOPWORDS if "_STOCK_QUERY_STOPWORDS" in globals() else {
+    "vertical", "cinematic", "realistic", "photorealistic", "documentary",
+    "animation", "animated", "visualisation", "visualization", "visual",
+    "shot", "scene", "camera", "movement", "moving", "slowly", "smooth",
+    "dramatic", "lighting", "background", "quality", "resolution", "watermark",
+    "show", "shows", "revealing", "reveal", "transition", "portrait", "wide",
+    "close", "up", "down", "push", "zoom", "pan", "style", "inspired",
+    "scientific", "scientifically", "accurate", "detailed", "render", "rendered",
+    "image", "video", "footage", "stock", "frame", "frames", "high", "definition",
+    "text", "labels", "label", "logo", "logos", "composition", "texture", "textures",
+    "color", "colour", "colours", "colors", "environment", "atmosphere",
+    "subject", "object", "objects", "view", "viewpoint", "angle", "establishing",
+    "closeup", "detail", "visuals", "showing", "3d", "4k", "8k", "1080p",
+    "cutaway", "photography", "thick", "rich", "slow", "fast", "gently", "subtle",
+    "subtly", "same", "consistent", "alternate", "beat", "professional",
+}
+_SPECIFIC_CELESTIAL_TERMS = {
+    "earth", "moon", "mars", "jupiter", "saturn", "venus", "mercury",
+    "neptune", "uranus", "pluto", "sun", "voyager", "hubble", "webb",
+    "jwst", "iss", "haumea", "ceres", "eris", "titan", "europa",
+}
+
+
+def _topic_search_query(query, max_terms=8):
+    """Extract subject-first search terms from a long visual-production prompt."""
+    words = re.findall(r"[a-z0-9]+", str(query or "").lower())
+    selected = []
+    for word in words:
+        if word.isdigit() or len(word) < 3:
+            continue
+        if word in _TOPIC_QUERY_STOPWORDS and word not in _SPECIFIC_CELESTIAL_TERMS:
+            continue
+        if word not in selected:
+            selected.append(word)
+        if len(selected) >= max_terms:
+            break
+    return " ".join(selected) or _clean_query(query)
+
+
 def search_pixabay(query, api_key, media_type="video", exclude_ids=None):
     """Search Pixabay's API for one scene's stock video or image."""
     if not api_key:
@@ -67,24 +109,39 @@ def search_pixabay(query, api_key, media_type="video", exclude_ids=None):
 
 
 def search_nasa_image(query, exclude_ids=None):
-    """Search NASA's public Images API and resolve a downloadable image asset."""
-    clean = _clean_query(query)
+    """Search NASA's public Images API and choose the most relevant usable image."""
+    clean = _clean_query(_topic_search_query(query))
     try:
         response = requests.get(
             NASA_SEARCH_API,
-            params={"q": clean, "media_type": "image", "page_size": 30},
+            params={"q": clean, "media_type": "image", "page_size": 50},
             timeout=45,
         )
         response.raise_for_status()
         items = response.json().get("collection", {}).get("items", [])
     except (requests.RequestException, ValueError) as exc:
         raise RuntimeError(f"NASA image search failed: {exc}") from exc
+
     excluded = {str(x) for x in (exclude_ids or [])}
+    ranked = []
     for item in items:
         data = (item.get("data") or [{}])[0]
         nasa_id = str(data.get("nasa_id", ""))
         if not nasa_id or nasa_id in excluded:
             continue
+        metadata = {
+            "title": data.get("title", ""),
+            "description": data.get("description", ""),
+            "tags": " ".join(str(k) for k in (data.get("keywords") or [])),
+        }
+        score = stock_asset_relevance(clean, metadata)
+        if score > 0:
+            ranked.append((score, data, nasa_id))
+
+    # Test the strongest metadata matches first; don't let an unrelated first
+    # search result hide a relevant NASA asset further down the result page.
+    ranked.sort(key=lambda candidate: candidate[0], reverse=True)
+    for score, data, nasa_id in ranked:
         try:
             asset_response = requests.get(
                 f"https://images-api.nasa.gov/asset/{quote(nasa_id)}", timeout=30
@@ -100,9 +157,9 @@ def search_nasa_image(query, exclude_ids=None):
         ]
         if not image_urls:
             continue
-        # Prefer the largest/original asset where NASA exposes one.
         url = next((u for u in image_urls if "~orig" in u.lower()), image_urls[0])
         title = data.get("title", "NASA image")
+        center = data.get("center", "NASA")
         keywords = data.get("keywords") or []
         searchable_metadata = " ".join(
             [str(title), str(data.get("description", ""))]
@@ -111,12 +168,14 @@ def search_nasa_image(query, exclude_ids=None):
         return {
             "url": url,
             "page_url": f"https://images.nasa.gov/details/{quote(nasa_id)}",
-            "creator": data.get("photographer") or data.get("center") or "NASA",
-            "id": nasa_id, "tags": searchable_metadata,
+            "creator": data.get("photographer") or center,
+            "id": nasa_id,
+            "tags": searchable_metadata,
             "description": data.get("description", ""),
             "media_type": "image",
             "provider": "NASA",
-            "attribution": f"Image: {title} — NASA ({data.get('center', 'NASA')})",
+            "relevance_score": score,
+            "attribution": f"Image: {title} — NASA ({center})",
         }
     return None
 
@@ -597,21 +656,22 @@ _STOCK_QUERY_STOPWORDS = {
 
 def stock_asset_relevance(query, asset):
     """Return a conservative subject-match score; zero means reject the result."""
+    focused_query = _topic_search_query(query, max_terms=10)
     query_words = {
-        word for word in re.findall(r"[a-z0-9]+", str(query or "").lower())
-        if len(word) >= 4 and word not in _STOCK_QUERY_STOPWORDS and not word.isdigit()
+        word for word in re.findall(r"[a-z0-9]+", focused_query.lower())
+        if len(word) >= 4 and (
+            word not in _STOCK_QUERY_STOPWORDS or word in _SPECIFIC_CELESTIAL_TERMS
+        ) and not word.isdigit()
     }
     metadata = " ".join(str(asset.get(key, "")) for key in ("tags", "title", "description")).lower()
     asset_words = set(re.findall(r"[a-z0-9]+", metadata))
     if not query_words or not asset_words:
         return 0
     matched = query_words & asset_words
-    # A single distinctive subject word (e.g. Haumea, Voyager, Fortnite)
-    # is enough; shorter/common subjects need a second matching term.
     if len(matched) >= 2:
-        return len(matched)
+        return len(matched) * 2
     only_match = next(iter(matched), "")
-    return 1 if len(only_match) >= 6 else 0
+    return 1 if len(only_match) >= 6 or only_match in _SPECIFIC_CELESTIAL_TERMS else 0
 
 
 def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=None,
@@ -621,21 +681,23 @@ def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=Non
                             google_api_key=None, google_search_engine_id=None,
                             exclude_ids=None):
     """Try every configured image provider in order; return the first unused match."""
+    # Search with the subject-first phrase, not the full camera/style prompt.
+    focused_query = _topic_search_query(query)
     providers = [
-        ("NASA", lambda: search_nasa_image(query, exclude_ids)),
-        ("Wikimedia Commons", lambda: search_wikimedia_image(query, exclude_ids)),
-        ("Openverse", lambda: search_openverse_image(query, exclude_ids) if openverse_enabled else None),
-        ("Internet Archive", lambda: search_internet_archive(query, "image", exclude_ids)),
-        ("Smithsonian Open Access", lambda: search_smithsonian_image(query, smithsonian_api_key, exclude_ids)),
-        ("Europeana", lambda: search_europeana_image(query, europeana_api_key, exclude_ids)),
-        ("Flickr", lambda: search_flickr_image(query, flickr_api_key, exclude_ids)
+        ("NASA", lambda: search_nasa_image(focused_query, exclude_ids)),
+        ("Wikimedia Commons", lambda: search_wikimedia_image(focused_query, exclude_ids)),
+        ("Openverse", lambda: search_openverse_image(focused_query, exclude_ids) if openverse_enabled else None),
+        ("Internet Archive", lambda: search_internet_archive(focused_query, "image", exclude_ids)),
+        ("Smithsonian Open Access", lambda: search_smithsonian_image(focused_query, smithsonian_api_key, exclude_ids)),
+        ("Europeana", lambda: search_europeana_image(focused_query, europeana_api_key, exclude_ids)),
+        ("Flickr", lambda: search_flickr_image(focused_query, flickr_api_key, exclude_ids)
          if flickr_commercial_approved else None),
-        ("Pixabay", lambda: search_pixabay(query, pixabay_api_key, "image", exclude_ids)
+        ("Pixabay", lambda: search_pixabay(focused_query, pixabay_api_key, "image", exclude_ids)
          if pixabay_api_key else None),
-        ("Unsplash", lambda: search_unsplash_image(query, unsplash_access_key, exclude_ids)),
-        ("Pexels", lambda: search_pexels_image(query, pexels_api_key, exclude_ids)),
+        ("Unsplash", lambda: search_unsplash_image(focused_query, unsplash_access_key, exclude_ids)),
+        ("Pexels", lambda: search_pexels_image(focused_query, pexels_api_key, exclude_ids)),
         ("Google Images", lambda: search_google_licensed_image(
-            query, google_api_key, google_search_engine_id, exclude_ids
+            focused_query, google_api_key, google_search_engine_id, exclude_ids
         )),
     ]
     errors = []
@@ -643,7 +705,7 @@ def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=Non
         try:
             asset = search()
             if asset:
-                relevance = stock_asset_relevance(query, asset)
+                relevance = stock_asset_relevance(focused_query, asset)
                 if relevance > 0:
                     asset["relevance_score"] = relevance
                     return asset
@@ -658,12 +720,12 @@ def search_all_stock_images(query, pixabay_api_key=None, unsplash_access_key=Non
 
 
 def search_nasa_video(query, exclude_ids=None):
-    """Search NASA's public API and resolve a downloadable video from its asset manifest."""
-    clean = _clean_query(query)
+    """Search NASA's public API and choose the most relevant usable video."""
+    clean = _clean_query(_topic_search_query(query))
     try:
         response = requests.get(
             NASA_SEARCH_API,
-            params={"q": clean, "media_type": "video", "page_size": 30},
+            params={"q": clean, "media_type": "video", "page_size": 50},
             timeout=45,
         )
         response.raise_for_status()
@@ -672,11 +734,23 @@ def search_nasa_video(query, exclude_ids=None):
         raise RuntimeError(f"NASA video search failed: {exc}") from exc
 
     excluded = {str(x) for x in (exclude_ids or [])}
+    ranked = []
     for item in items:
         data = (item.get("data") or [{}])[0]
         nasa_id = str(data.get("nasa_id", ""))
         if not nasa_id or nasa_id in excluded:
             continue
+        metadata = {
+            "title": data.get("title", ""),
+            "description": data.get("description", ""),
+            "tags": " ".join(str(k) for k in (data.get("keywords") or [])),
+        }
+        score = stock_asset_relevance(clean, metadata)
+        if score > 0:
+            ranked.append((score, data, nasa_id))
+
+    ranked.sort(key=lambda candidate: candidate[0], reverse=True)
+    for score, data, nasa_id in ranked:
         try:
             asset_response = requests.get(
                 f"https://images-api.nasa.gov/asset/{quote(nasa_id)}", timeout=35
@@ -686,8 +760,6 @@ def search_nasa_video(query, exclude_ids=None):
         except (requests.RequestException, ValueError):
             continue
 
-        # NASA's manifest is Collection+JSON: media URLs are in collection.items[].href.
-        # Retain support for legacy/list-shaped responses as a defensive fallback.
         entries = manifest.get("collection", {}).get("items", []) if isinstance(manifest, dict) else []
         urls = [
             entry.get("href") for entry in entries
@@ -705,14 +777,13 @@ def search_nasa_video(query, exclude_ids=None):
         if not video_urls:
             continue
 
-        # Prefer MP4 for predictable FFmpeg compatibility; otherwise use the first supported format.
         url = next((u for u in video_urls if u.lower().split("?")[0].endswith(".mp4")), video_urls[0])
         title = data.get("title", "NASA video")
         center = data.get("center", "NASA")
         keywords = data.get("keywords") or []
         searchable_metadata = " ".join(
             [str(title), str(data.get("description", ""))]
-            + [str(keyword) for keyword in keywords]
+            + [str(keyword) for keyword in keywords
         )
         return {
             "url": url,
@@ -723,9 +794,11 @@ def search_nasa_video(query, exclude_ids=None):
             "description": data.get("description", ""),
             "media_type": "video",
             "provider": "NASA",
+            "relevance_score": score,
             "attribution": f"Video: {title} — NASA ({center})",
         }
     return None
+
 
 def search_wikimedia_video(query, exclude_ids=None):
     """Search Commons for video files and retain each file's licence metadata."""
@@ -816,23 +889,22 @@ def search_all_stock_videos(query, pixabay_api_key=None, pexels_api_key=None,
                             coverr_api_key=None, exclude_ids=None):
     """Try configured stock-video providers and return the first unused clip."""
     # Prefer primary-source NASA footage before commercial stock libraries.
+    focused_query = _topic_search_query(query)
     providers = [
-        ("NASA", lambda: search_nasa_video(query, exclude_ids)),
-        ("Wikimedia Commons", lambda: search_wikimedia_video(query, exclude_ids)),
-        ("Pixabay", lambda: search_pixabay(query, pixabay_api_key, "video", exclude_ids)
+        ("NASA", lambda: search_nasa_video(focused_query, exclude_ids)),
+        ("Wikimedia Commons", lambda: search_wikimedia_video(focused_query, exclude_ids)),
+        ("Pixabay", lambda: search_pixabay(focused_query, pixabay_api_key, "video", exclude_ids)
          if pixabay_api_key else None),
-        ("Pexels", lambda: search_pexels_video(query, pexels_api_key, exclude_ids)),
-        ("Coverr", lambda: search_coverr_video(query, coverr_api_key, exclude_ids)),
-        # Internet Archive was already implemented above; include it in the
-        # actual video-provider rotation so Hybrid and Stock Media can use it.
-        ("Internet Archive", lambda: search_internet_archive(query, "video", exclude_ids)),
+        ("Pexels", lambda: search_pexels_video(focused_query, pexels_api_key, exclude_ids)),
+        ("Coverr", lambda: search_coverr_video(focused_query, coverr_api_key, exclude_ids)),
+        ("Internet Archive", lambda: search_internet_archive(focused_query, "video", exclude_ids)),
     ]
     errors = []
     for name, search in providers:
         try:
             asset = search()
             if asset:
-                relevance = stock_asset_relevance(query, asset)
+                relevance = stock_asset_relevance(focused_query, asset)
                 if relevance > 0:
                     asset["relevance_score"] = relevance
                     return asset
