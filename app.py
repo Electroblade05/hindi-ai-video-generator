@@ -1396,7 +1396,7 @@ if generate:
                                     effect=choose_motion_effect(scene["prompt"], scene["narration"]),
                                 )
                             elif cloudflare_quota_exhausted:
-                                render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
+                                render_any_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                             else:
                                 still_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_hybrid_{segment_number:02d}_fallback.png")
                                 try:
@@ -1496,7 +1496,7 @@ if generate:
                         )
                 else:
                     if cloudflare_quota_exhausted:
-                        render_stock_fallback(scene["prompt"], scene_video, duration, f"scene {number}")
+                        render_any_fallback(scene["prompt"], scene_video, duration, f"scene {number}")
                     else:
                         status.write(f"### Scene {number}: No stock result; trying AI visual fallback...")
                         fallback_path = os.path.join(IMAGES_DIR, f"scene_{number:02d}_stock_fallback.png")
