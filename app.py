@@ -1409,7 +1409,7 @@ if generate:
                                 except Exception as image_error:
                                     cloudflare_quota_exhausted = True
                                     st.warning("AI image providers are unavailable. Switching remaining Hybrid segments to stock media.")
-                                    render_stock_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
+                                    render_any_fallback(scene["prompt"], segment_path, segment_duration, f"scene {number}, segment {segment_number}")
                                 else:
                                     create_motion_scene(
                                         image_path=still_path, image_paths=[still_path], output_path=segment_path,
@@ -1509,7 +1509,7 @@ if generate:
                         except Exception as image_error:
                             cloudflare_quota_exhausted = True
                             st.warning("AI image providers are unavailable. Trying stock-only fallbacks for remaining scenes.")
-                            render_stock_fallback(scene["prompt"], scene_video, duration, f"scene {number}")
+                            render_any_fallback(scene["prompt"], scene_video, duration, f"scene {number}")
                         else:
                             create_motion_scene(
                                 image_path=fallback_path, image_paths=[fallback_path], output_path=scene_video,
