@@ -45,6 +45,10 @@ _TOPIC_QUERY_STOPWORDS = _STOCK_QUERY_STOPWORDS if "_STOCK_QUERY_STOPWORDS" in g
     "closeup", "detail", "visuals", "showing", "3d", "4k", "8k", "1080p",
     "cutaway", "photography", "thick", "rich", "slow", "fast", "gently", "subtle",
     "subtly", "same", "consistent", "alternate", "beat", "professional",
+    "planet", "planets", "space", "universe", "galaxy", "galaxies", "solar",
+    "system", "science", "scientist", "scientists", "technology", "tech",
+    "digital", "future", "computer", "computers", "robot", "robots",
+    "machine", "machines", "star", "stars", "moons",
 }
 _SPECIFIC_CELESTIAL_TERMS = {
     "earth", "moon", "mars", "jupiter", "saturn", "venus", "mercury",
@@ -783,7 +787,7 @@ def search_nasa_video(query, exclude_ids=None):
         keywords = data.get("keywords") or []
         searchable_metadata = " ".join(
             [str(title), str(data.get("description", ""))]
-            + [str(keyword) for keyword in keywords
+            + [str(keyword) for keyword in keywords]
         )
         return {
             "url": url,
