@@ -342,3 +342,118 @@ def create_motion_scene_landscape(
         )
 
     return output_path
+
+
+def create_procedural_scene(prompt, output_path, duration, width=1080, height=1920):
+    """Create a self-contained explanatory motion graphic without APIs or downloaded media."""
+    import math
+    import os
+    import re
+    from PIL import Image, ImageDraw, ImageFont
+
+    width = max(320, int(width))
+    height = max(320, int(height))
+    image = Image.new("RGB", (width, height), (5, 13, 29))
+    draw = ImageDraw.Draw(image)
+
+    # Subtle vertical gradient and technical grid.
+    for y in range(height):
+        blend = y / max(height - 1, 1)
+        color = (
+            int(5 + 7 * blend),
+            int(13 + 15 * blend),
+            int(29 + 25 * blend),
+        )
+        draw.line((0, y, width, y), fill=color)
+    grid_step = max(36, width // 18)
+    for x in range(0, width, grid_step):
+        draw.line((x, 0, x, height), fill=(17, 38, 61), width=1)
+    for y in range(0, height, grid_step):
+        draw.line((0, y, width, y), fill=(17, 38, 61), width=1)
+
+    center = (width // 2, int(height * 0.39))
+    radius = int(min(width, height) * 0.19)
+    # Abstract orbital rings and nodes make the fallback look intentional,
+    # without pretending to be documentary footage of the requested subject.
+    for scale, color, line_width in (
+        (1.0, (43, 155, 205), max(2, width // 500)),
+        (1.28, (29, 91, 139), max(1, width // 700)),
+        (1.55, (24, 65, 104), max(1, width // 800)),
+    ):
+        r = int(radius * scale)
+        draw.ellipse(
+            (center[0] - r, center[1] - r, center[0] + r, center[1] + r),
+            outline=color, width=line_width,
+        )
+    draw.ellipse(
+        (center[0] - radius // 2, center[1] - radius // 2,
+         center[0] + radius // 2, center[1] + radius // 2),
+        fill=(16, 75, 112), outline=(105, 220, 255), width=max(2, width // 400),
+    )
+    for index, angle in enumerate((25, 145, 255)):
+        orbit = int(radius * (1.28 if index != 1 else 1.55))
+        radians = math.radians(angle)
+        px = center[0] + int(orbit * math.cos(radians))
+        py = center[1] + int(orbit * math.sin(radians))
+        dot = max(5, width // 100)
+        draw.ellipse((px-dot, py-dot, px+dot, py+dot), fill=(111, 226, 255))
+
+    regular_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ]
+    bold_candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+    ]
+    def load_font(candidates, size):
+        for candidate in candidates:
+            try:
+                return ImageFont.truetype(candidate, size)
+            except (OSError, ValueError):
+                continue
+        return ImageFont.load_default()
+
+    margin = int(width * 0.09)
+    title_font = load_font(bold_candidates, max(28, int(width * 0.075)))
+    body_font = load_font(regular_candidates, max(18, int(width * 0.031)))
+    small_font = load_font(bold_candidates, max(14, int(width * 0.022)))
+
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'/-]*", str(prompt or "Science and technology"))
+    title = " ".join(words[:9]) or "Science and technology"
+    max_text_width = width - 2 * margin
+    lines = []
+    current = ""
+    for word in title.split():
+        candidate = (current + " " + word).strip()
+        if draw.textbbox((0, 0), candidate, font=title_font)[2] <= max_text_width:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    title_y = int(height * 0.68)
+    draw.text((margin, title_y), "NOVATRAIL • VISUAL EXPLAINER",
+              font=small_font, fill=(100, 215, 255))
+    title_y += int(height * 0.055)
+    for line in lines[:4]:
+        draw.text((margin, title_y), line, font=title_font, fill=(242, 248, 255))
+        title_y += int(title_font.size * 1.25)
+    draw.text((margin, int(height * 0.91)),
+              "Illustrative graphic • not source footage",
+              font=body_font, fill=(150, 180, 205))
+
+    still_path = os.path.splitext(output_path)[0] + "_procedural.png"
+    os.makedirs(os.path.dirname(os.path.abspath(still_path)), exist_ok=True)
+    image.save(still_path, format="PNG", optimize=True)
+    return create_motion_scene(
+        image_path=still_path,
+        image_paths=[still_path],
+        output_path=output_path,
+        duration=max(float(duration), 0.5),
+        width=width,
+        height=height,
+        effect="zoom_in",
+    )
