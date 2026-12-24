@@ -161,7 +161,7 @@ else:
 # LANGUAGE AND VOICE
 # ============================================================
 
-language = st.sidebar.selectbox("Narration Language", ["Hinglish", "English"])
+language = st.sidebar.selectbox("Narration Language", ["English", "Hinglish"])
 
 if language == "Hinglish":
     voice_option = st.sidebar.selectbox("Voice", ["Female (Hindi)", "Male (Hindi)"])
@@ -907,10 +907,61 @@ if generate:
             if candidate and candidate.lower() not in [item.lower() for item in query_variants]:
                 query_variants.append(candidate)
 
+        # Structured fields from NovaTrail scene prompts take priority.
+        fields = dict((k.upper(), v.strip()) for k, v in re.findall(
+            r"(?im)^\s*(STOCK_[A-Z_]+|VISUAL)\s*:\s*([^\n]+)", str(query)))
+        preferred = fields.get("STOCK_SOURCE", "").lower()
+        primary = fields.get("STOCK_QUERY", "")
+        fallback = fields.get("STOCK_FALLBACK_QUERY", "")
+        fallback_source = fields.get("STOCK_FALLBACK_SOURCE", "").lower()
+        if primary:
+            query_variants = list(dict.fromkeys([q for q in (primary, fallback) if q] + query_variants[1:]))
         asset = None
+        if primary:
+            import stock_media as sm
+            def directed(source, term):
+                if "nasa" in source or "jpl" in source:
+                    funcs = [sm.search_nasa_video, sm.search_nasa_image] if fields.get("STOCK_TYPE", "").lower() == "video" else [sm.search_nasa_image, sm.search_nasa_video]
+                    for fn in funcs:
+                        try:
+                            hit = fn(term, exclude_ids=excluded)
+                            if hit:
+                                return hit
+                        except Exception as exc:
+                            search_errors.append(str(exc)[:180])
+                elif "wikimedia" in source:
+                    for fn in (sm.search_wikimedia_image, sm.search_wikimedia_video):
+                        try:
+                            hit = fn(term, exclude_ids=excluded)
+                            if hit:
+                                return hit
+                        except Exception as exc:
+                            search_errors.append(str(exc)[:180])
+                elif "pexels" in source and pexels_api_key:
+                    for fn in (sm.search_pexels_video, sm.search_pexels_image):
+                        try:
+                            hit = fn(term, pexels_api_key, exclude_ids=excluded)
+                            if hit:
+                                return hit
+                        except Exception as exc:
+                            search_errors.append(str(exc)[:180])
+                elif "pixabay" in source and pixabay_api_key:
+                    for kind in ("video", "image"):
+                        try:
+                            hit = sm.search_pixabay(term, pixabay_api_key, media_type=kind, exclude_ids=excluded)
+                            if hit:
+                                return hit
+                        except Exception as exc:
+                            search_errors.append(str(exc)[:180])
+                return None
+            asset = directed(preferred, primary)
+            if not asset and fallback:
+                asset = directed(fallback_source, fallback)
         # First prefer unused assets. If the catalogue has no fresh match,
         # retry without exclusions so a relevant clip/image can be reused.
         for allow_reuse in (False, True):
+            if asset:
+                break
             current_exclusions = () if allow_reuse else excluded
             for search_query in query_variants:
                 for media_kind in ("image", "video"):
