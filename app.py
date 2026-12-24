@@ -1184,29 +1184,9 @@ if generate:
                 if use_uploaded_image:
                     pass
                 else:
+                    # Image Animation is AI-only: stock is reserved for Stock/Hybrid.
                     stock_media_used = False
                     stock_search_error = None
-                    # STOCK-FIRST: search both stock images and stock videos,
-                    # download and render a usable result before calling AI.
-                    status.write(f"### Scene {number}: Checking suitable stock media first...")
-                    try:
-                        render_stock_fallback(
-                            scene["prompt"], scene_video, scene_durations[index],
-                            f"scene {number}",
-                        )
-                        scene_video_pre_rendered = True
-                        stock_media_used = True
-                        st.success(
-                            f"Scene {number}: suitable stock media found. "
-                            "Skipping AI generation for this scene."
-                        )
-                    except Exception as stock_error:
-                        stock_search_error = stock_error
-                        status.info(
-                            f"Scene {number}: no usable stock media found. "
-                            "Now trying AI image generation and its configured backup providers."
-                        )
-
                     if not stock_media_used:
                         frame_motion = [
                             "establishing wide view, opening composition",
@@ -1256,27 +1236,11 @@ if generate:
                                     "Keeping the valid frames already generated."
                                 )
                             else:
-                                status.warning(
-                                    f"Scene {number}: AI generation and its backup providers failed. "
-                                    "Trying stock-media alternatives again."
-                                )
-                                try:
-                                    # Retry the complete stock pool, including video,
-                                    # after all AI image providers have failed.
-                                    render_any_fallback(
-                                        scene["prompt"], scene_video, scene_durations[index],
-                                        f"scene {number}",
-                                    )
-                                    scene_video_pre_rendered = True
-                                    st.success(
-                                        f"Scene {number}: continuing with an available stock or local visual fallback."
-                                    )
-                                except Exception as final_stock_error:
-                                    raise RuntimeError(
-                                        f"Stock-first search failed: {stock_search_error}; "
-                                        f"AI and configured AI backups failed: {ai_error}; "
-                                        f"final stock-media retry failed: {final_stock_error}"
-                                    ) from final_stock_error
+                                raise RuntimeError(
+                                    "AI image generation failed. Image Animation does not use stock media. "
+                                    "Check your image provider or choose Stock/Hybrid explicitly. "
+                                    + str(ai_error)
+                                ) from ai_error
                     if not scene_video_pre_rendered:
                         from PIL import Image
                         Image.open(frame_paths[0]).convert("RGB").save(image_path, format="PNG")
