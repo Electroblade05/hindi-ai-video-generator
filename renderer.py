@@ -5,7 +5,9 @@ import subprocess
 
 from config import FONT_DIR
 
-FFMPEG = "ffmpeg"
+from media_tools import ffmpeg_path, media_duration
+
+FFMPEG = ffmpeg_path()
 
 
 def run_ffmpeg(command):
@@ -589,22 +591,7 @@ def create_thumbnail_from_video(
         raise FileNotFoundError(video_path)
     prepare_output(output_path)
 
-    probe = subprocess.run(
-        [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            video_path,
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    try:
-        duration = max(0.0, float(probe.stdout.strip()))
-    except (TypeError, ValueError):
-        duration = 0.0
+    duration = media_duration(video_path)
     seek_seconds = max(0.0, min(duration * 0.2, max(0.0, duration - 0.1)))
 
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as temp:
@@ -701,15 +688,7 @@ def apply_channel_branding(
         raise FileNotFoundError(input_path)
     prepare_output(output_path)
 
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", input_path],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
-    )
-    try:
-        duration = max(0.1, float(probe.stdout.strip()))
-    except (TypeError, ValueError):
-        duration = 0.1
+    duration = max(0.1, media_duration(input_path))
 
     import tempfile
     temp_paths = []
