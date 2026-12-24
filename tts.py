@@ -35,7 +35,7 @@ def split_narration_chunks(text, max_chars=280):
     return chunks
 
 
-def generate_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attempts=3):
+def _edge_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attempts=3):
     if not text or not text.strip():
         raise ValueError("Narration is empty.")
     directory = os.path.dirname(output_path)
@@ -70,5 +70,38 @@ def generate_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attem
         f"Edge TTS failed after {max_attempts} attempts for voice {voice}: {last_error}"
     ) from last_error
 
+
+_kokoro_pipeline = None
+
+def generate_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attempts=3):
+    """Prefer local Kokoro for English; fall back to Edge on failure."""
+    global _kokoro_pipeline
+    if str(voice).lower().startswith("en-"):
+        import subprocess
+        import tempfile
+        import warnings
+        try:
+            from kokoro import KPipeline
+            import soundfile as sf
+            if _kokoro_pipeline is None:
+                _kokoro_pipeline = KPipeline(lang_code="a")
+            kokoro_voice = "am_michael" if "male" in str(voice).lower() and "female" not in str(voice).lower() else "af_heart"
+            speed = max(0.7, min(1.3, 1 + float(str(rate).replace("%", "")) / 100))
+            directory = os.path.dirname(output_path) or "."
+            os.makedirs(directory, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                wav = os.path.join(tmp, "voice.wav")
+                mp3 = os.path.join(tmp, "voice.mp3")
+                import numpy as np
+                parts = [np.asarray(audio) for _, _, audio in _kokoro_pipeline(text, voice=kokoro_voice, speed=speed) if audio is not None]
+                if not parts:
+                    raise RuntimeError("Kokoro returned no audio")
+                sf.write(wav, np.concatenate(parts), 24000)
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-codec:a", "libmp3lame", mp3], check=True)
+                os.replace(mp3, output_path)
+            return output_path
+        except Exception as exc:
+            warnings.warn(f"Kokoro unavailable; using Edge TTS: {exc}")
+    return _edge_voice(text, output_path, voice, rate, pitch, max_attempts)
 
 generate_hinglish_voice = generate_voice
