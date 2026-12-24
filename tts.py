@@ -72,15 +72,20 @@ def _edge_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attempts
 
 
 _kokoro_pipeline = None
+_kokoro_failed = False
 
 def generate_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attempts=3):
     """Prefer local Kokoro for English; fall back to Edge on failure."""
-    global _kokoro_pipeline
-    if str(voice).lower().startswith("en-"):
+    global _kokoro_pipeline, _kokoro_failed
+    if str(voice).lower().startswith("en-") and not _kokoro_failed:
         import subprocess
         import tempfile
         import warnings
         try:
+            # Misaki may try to install this model at runtime if absent.
+            import importlib.util
+            if importlib.util.find_spec("en_core_web_sm") is None:
+                raise RuntimeError("English spaCy model missing; redeploy dependencies")
             from kokoro import KPipeline
             import soundfile as sf
             if _kokoro_pipeline is None:
@@ -101,6 +106,8 @@ def generate_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attem
                 os.replace(mp3, output_path)
             return output_path
         except Exception as exc:
+            _kokoro_failed = True
+            _kokoro_pipeline = None
             warnings.warn(f"Kokoro unavailable; using Edge TTS: {exc}")
     return _edge_voice(text, output_path, voice, rate, pitch, max_attempts)
 
