@@ -102,7 +102,7 @@ def generate_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attem
                 if not parts:
                     raise RuntimeError("Kokoro returned no audio")
                 sf.write(wav, np.concatenate(parts), 24000)
-                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-codec:a", "libmp3lame", mp3], check=True)
+                subprocess.run([__import__("media_tools").ffmpeg_path(), "-y", "-loglevel", "error", "-i", wav, "-codec:a", "libmp3lame", mp3], check=True)
                 os.replace(mp3, output_path)
             return output_path
         except Exception as exc:
