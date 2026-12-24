@@ -85,7 +85,7 @@ def generate_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attem
             import soundfile as sf
             if _kokoro_pipeline is None:
                 _kokoro_pipeline = KPipeline(lang_code="a")
-            kokoro_voice = "am_michael" if "male" in str(voice).lower() and "female" not in str(voice).lower() else "af_heart"
+            kokoro_voice = "am_michael" if "guy" in str(voice).lower() else "af_heart"
             speed = max(0.7, min(1.3, 1 + float(str(rate).replace("%", "")) / 100))
             directory = os.path.dirname(output_path) or "."
             os.makedirs(directory, exist_ok=True)
