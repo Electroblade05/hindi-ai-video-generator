@@ -4,3 +4,5 @@ requests
 Pillow
 youtube-transcript-api>=1.2.0
 yt-dlp>=2025.1.15
+kokoro>=0.9.4
+soundfile
