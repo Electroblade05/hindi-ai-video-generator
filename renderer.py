@@ -343,7 +343,8 @@ def burn_captions(
         subtitle_input = _write_adaptive_ass(
             subtitle_path, ass_path, scene_video_paths, scene_durations, width, height
         )
-        subtitle_filter = f"ass='{os.path.abspath(subtitle_input).replace(chr(92), '/)}':fontsdir='{os.path.abspath(FONT_DIR)}'"
+        ass_file = os.path.abspath(subtitle_input).replace(chr(92), "/")
+        subtitle_filter = f"ass='{ass_file}':fontsdir='{os.path.abspath(FONT_DIR)}'"
     else:
         font_size = max(28, min(58, int(height * 0.026)))
         def escape_path(path):
