@@ -4,7 +4,9 @@ import subprocess
 from config import FPS
 
 
-FFMPEG = "ffmpeg"
+from media_tools import ffmpeg_path, media_duration
+
+FFMPEG = ffmpeg_path()
 
 
 def get_media_duration(media_path):
