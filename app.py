@@ -49,7 +49,6 @@ from renderer import (
     create_thumbnail_from_video,
     create_thumbnail_from_image,
     apply_channel_branding,
-    append_attribution_cards,
     add_thumbnail_branding,
 )
 
@@ -1747,27 +1746,7 @@ if generate:
             )
 
     # ========================================================
-    # BURN STOCK MEDIA CREDITS INTO THE VIDEO
-    # ========================================================
-
-    if stock_attributions:
-        status.write("### 🧾 Adding stock-media credits to the video...")
-        credited_video = os.path.join(FINAL_DIR, "final_video_with_media_credits.mp4")
-        try:
-            append_attribution_cards(
-                input_path=final_video,
-                output_path=credited_video,
-                assets=stock_attributions,
-                seconds_per_card=7,
-            )
-            final_video = credited_video
-        except Exception as error:
-            st.error(
-                "The video could not be completed because its stock-media credits "
-                "could not be embedded. Please retry rather than publishing an "
-                "uncredited export. " + str(error)
-            )
-            st.stop()
+    # Media credits are provided separately below the video.
 
     # ========================================================
     # COMPLETE
@@ -1891,16 +1870,28 @@ if generate:
             "AI image provider settings and generate again."
         )
 
-    if stock_attributions:
-        st.subheader("Stock media attribution")
-        for asset in stock_attributions:
-            st.markdown(
-                f"- **{asset.get('provider', 'Stock provider')}** — "
-                f"{asset.get('attribution', asset.get('creator', 'Contributor'))} "
-                f"[Source]({asset.get('page_url', '')})"
-            )
-            if asset.get("licence"):
-                st.caption(f"Licence: {asset.get('licence')} {asset.get('licence_url', '')}")
+    st.subheader("Media credits — copy into YouTube description")
+    credit_lines = []
+    seen_credits = set()
+    for asset in stock_attributions:
+        key = (str(asset.get("provider", "")), str(asset.get("page_url", "")), str(asset.get("id", "")))
+        if key in seen_credits:
+            continue
+        seen_credits.add(key)
+        provider = asset.get("provider") or "Stock provider"
+        creator = asset.get("attribution") or asset.get("creator") or "Creator not supplied"
+        source = asset.get("page_url") or "Source URL not supplied"
+        licence = asset.get("licence") or "Licence not supplied — verify before publishing"
+        licence_url = asset.get("licence_url") or ""
+        credit_lines.append(f"{provider} — {creator}\nSource: {source}\nLicence: {licence} {licence_url}".strip())
+    if credit_lines:
+        credits_text = "Media credits\n\n" + "\n\n".join(credit_lines)
+        st.text_area("Copy credits for the description", value=credits_text, height=220)
+        st.download_button("Download credits (.txt)", data=credits_text.encode("utf-8"),
+                           file_name="novatrail_media_credits.txt", mime="text/plain")
+        st.caption("Verify each original licence before publishing. Description credits do not replace any required on-screen attribution or permission.")
+    else:
+        st.caption("No stock-media credits were recorded for this export.")
 
     st.download_button(
         label="⬇️ Download Final MP4",
