@@ -1894,13 +1894,7 @@ if generate:
     else:
         st.caption("No stock-media credits were recorded for this export.")
 
-    st.download_button(
-        label="⬇️ Download Final MP4",
-        data=video_bytes,
-        file_name="hinglish_ai_video.mp4",
-        mime="video/mp4",
-        use_container_width=True,
-    )
+    # The persistent download control is rendered below the generation block.
 
     st.success(
         f"Your {language} video is ready ({video_style})."
