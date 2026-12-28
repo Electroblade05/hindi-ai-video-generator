@@ -1782,9 +1782,10 @@ if generate:
 
         st.stop()
 
-    st.video(
-        video_bytes
-    )
+    # Keep the completed MP4 in session state so ordinary Streamlit reruns
+    # (for example, after changing uploaded images) do not hide the result.
+    st.session_state["novatrail_final_video_bytes"] = video_bytes
+    st.session_state["novatrail_final_video_name"] = "hinglish_ai_video.mp4"
 
     # ========================================================
     # THUMBNAIL EXPORT
@@ -1904,3 +1905,18 @@ if generate:
     st.success(
         f"Your {language} video is ready ({video_style})."
 )
+
+
+# Render the last successfully generated video on every Streamlit rerun.
+# Image uploads and other widget interactions must not require regeneration.
+if st.session_state.get("novatrail_final_video_bytes"):
+    st.subheader("🎬 Final Video")
+    st.video(st.session_state["novatrail_final_video_bytes"])
+    st.download_button(
+        label="⬇️ Download Final MP4",
+        data=st.session_state["novatrail_final_video_bytes"],
+        file_name=st.session_state.get("novatrail_final_video_name", "hinglish_ai_video.mp4"),
+        mime="video/mp4",
+        key="download_persisted_final_video",
+        use_container_width=True,
+    )
