@@ -15,7 +15,7 @@ from config import (
     FINAL_DIR,
 )
 
-from tts import generate_voice, split_narration_chunks
+from tts import generate_voice, generate_hinglish_voice, split_narration_chunks
 
 from image_generator import generate_scene_image
 
@@ -1086,7 +1086,8 @@ if generate:
             chunk_path = os.path.join(
                 AUDIO_DIR, f"full_narration_chunk_{chunk_index + 1:03d}.mp3"
             )
-            generate_voice(
+            tts_generator = generate_hinglish_voice if language == "Hinglish" else generate_voice
+            tts_generator(
                 text=narration_chunk,
                 output_path=chunk_path,
                 voice=selected_voice,
