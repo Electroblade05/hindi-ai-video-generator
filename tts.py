@@ -111,4 +111,13 @@ def generate_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attem
             warnings.warn(f"Kokoro unavailable; using Edge TTS: {exc}")
     return _edge_voice(text, output_path, voice, rate, pitch, max_attempts)
 
-generate_hinglish_voice = generate_voice
+def generate_hinglish_voice(text, output_path, voice, rate="+0%", pitch="+0Hz", max_attempts=3):
+    """Generate Hinglish narration directly with Edge TTS, never routing through Kokoro."""
+    return _edge_voice(
+        text=text,
+        output_path=output_path,
+        voice=voice,
+        rate=rate,
+        pitch=pitch,
+        max_attempts=max_attempts,
+    )
